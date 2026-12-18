@@ -1,9 +1,11 @@
+import { startDocument } from "./json-panel.js";
 import { api } from "./editor-api.js";
 import { showToast, resetSelection } from "./editor-state.js";
 import { fitSketch } from "./sketch-view.js";
 import { setActiveTool } from "./tools.js";
 
 export function nameDocument(title, presetId) {
+  startDocument(Boolean(presetId));
   document.getElementById("documentTitle").textContent = title;
   document.getElementById("sketchLibrary").hidePopover();
   document.querySelectorAll(".example").forEach(button => {

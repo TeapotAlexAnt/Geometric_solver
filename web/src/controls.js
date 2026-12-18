@@ -1,3 +1,5 @@
+import { bindJsonPanel, confirmReplacement, updateJsonPanel } from "./json-panel.js";
+import { parameterError, parseSketchInput } from "./input-validation.js";
 import { bindDimensionEditor } from "./dimension-editor.js";
 import { api } from "./editor-api.js";
 import { fitSketch, zoomBy } from "./sketch-view.js";
@@ -22,6 +24,12 @@ function deleteSelection() {
 
 export function bindControls() {
   bindDimensionEditor(renderAll);
+  bindJsonPanel();
+  const compact = matchMedia("(max-width: 720px) and (max-height: 700px)");
+  const diagnostics = document.querySelector(".diagnostics");
+  const sizeDiagnostics = () => { diagnostics.open = !compact.matches; };
+  sizeDiagnostics();
+  compact.addEventListener("change", sizeDiagnostics);
   document.querySelectorAll(".tool-btn").forEach(btn => {
     btn.addEventListener("click", () => setActiveTool(btn.dataset.tool));
   });
@@ -30,10 +38,13 @@ export function bindControls() {
     btn.addEventListener("click", () => activateConstraintButton(btn.dataset.constraint));
   });
 
-  document.getElementById("presetSlide30").addEventListener("click", loadPresetSlide30);
-  document.getElementById("presetRect").addEventListener("click", loadPresetRectangle);
-  document.getElementById("presetAll9").addEventListener("click", loadPresetAll9Constraints);
-  document.getElementById("presetLinkage").addEventListener("click", loadPresetLinkage);
+  const presets = { presetSlide30: loadPresetSlide30, presetRect: loadPresetRectangle,
+    presetAll9: loadPresetAll9Constraints, presetLinkage: loadPresetLinkage };
+  for (const [id, load] of Object.entries(presets)) {
+    document.getElementById(id).addEventListener("click", async () => {
+      if (await confirmReplacement("Открыть пример")) load();
+    });
+  }
 
   document.getElementById("snapGridToggle").addEventListener("change", (e) => {
     uiState.snapToGrid = e.target.checked;
@@ -56,7 +67,8 @@ export function bindControls() {
   document.getElementById("zoomIn").addEventListener("click", () => zoomBy(1.2));
   document.getElementById("zoomOut").addEventListener("click", () => zoomBy(1 / 1.2));
 
-  document.getElementById("btnClearSketch").addEventListener("click", () => {
+  document.getElementById("btnClearSketch").addEventListener("click", async () => {
+    if (!(await confirmReplacement("Очистить"))) return;
     api.clearSketch();
     resetSelection();
     nameDocument("Новый эскиз");
@@ -66,12 +78,13 @@ export function bindControls() {
   });
 
   document.addEventListener("keydown", e => {
-    if (document.getElementById("viewEditor").classList.contains("hidden") || e.defaultPrevented || e.isComposing) return;
+    if (document.getElementById("viewEditor").classList.contains("hidden") || document.querySelector("dialog[open]") ||
+        e.defaultPrevented || e.isComposing) return;
     if (e.key === "Delete" || e.key === "Backspace") {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
+      if (uiState.activeTool !== "select" || uiState.activeConstraintTool ||
+          e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
           e.target.isContentEditable || e.target.closest("input, textarea, select, [role=textbox]") ||
           document.getElementById("sketchLibrary").matches(":popover-open") ||
-          !document.getElementById("paramModal").classList.contains("hidden") ||
           uiState.draggingPointId !== null || uiState.draggingSegmentId !== null || uiState.isPanning || uiState.marquee) return;
       if (deleteSelection()) e.preventDefault();
       return;
@@ -82,24 +95,21 @@ export function bindControls() {
       renderAll();
       return;
     }
-    document.getElementById("paramModal").classList.add("hidden");
-    uiState.pendingModalCallback = null;
     resetSelection();
     setActiveTool("select");
   });
 
-  // Модальное окно ввода параметров
-  document.getElementById("paramModalCancel").addEventListener("click", () => {
-    document.getElementById("paramModal").classList.add("hidden");
-  });
-  document.getElementById("paramModalCloseBtn").addEventListener("click", () => {
-    document.getElementById("paramModal").classList.add("hidden");
-  });
-  document.getElementById("paramModalApplyBtn").addEventListener("click", () => {
-    if (uiState.pendingModalCallback) uiState.pendingModalCallback();
-  });
-  document.getElementById("paramInput1").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && uiState.pendingModalCallback) uiState.pendingModalCallback();
+  function cancelParameter() {
+    resetSelection();
+    setActiveTool("select");
+  }
+  document.getElementById("paramModal").addEventListener("cancel", cancelParameter);
+  document.getElementById("paramModalCancel").addEventListener("click", cancelParameter);
+  document.getElementById("paramModalCloseBtn").addEventListener("click", cancelParameter);
+  document.getElementById("paramForm").addEventListener("input", e => e.target.setCustomValidity(""));
+  document.getElementById("paramForm").addEventListener("submit", e => {
+    e.preventDefault();
+    uiState.pendingModalCallback?.();
   });
 
   // Делегирование событий в браузере ограничений и примитивов
@@ -116,38 +126,21 @@ export function bindControls() {
   });
 
   document.getElementById("restrictionsList").addEventListener("change", (e) => {
-    const inp = e.target.closest("[data-edit-restriction]");
-    if (inp) {
-      const rid = Number(inp.dataset.editRestriction);
-      const r = api.getAllPrimitives().restrictions.find(x => x.id === rid);
-      const val = parseFloat(inp.value);
-      if (r && !Number.isNaN(val)) {
-        const value = r.type === "DISTANCE" ? Math.max(1, val) : val;
-        api.updateRestriction(rid, value, r.value2);
-        renderAll();
-        showToast(`Параметр обновлен: ${value}`);
-      }
+    const input = e.target;
+    const { editRestriction, editFixX, editFixY } = input.dataset;
+    const id = Number(editRestriction ?? editFixX ?? editFixY);
+    const r = api.getAllPrimitives().restrictions.find(item => item.id === id);
+    if (!r) return;
+    const value = input.valueAsNumber;
+    const error = parameterError(r.type, value);
+    if (error) {
+      input.value = editFixY ? r.value2 : r.value;
+      showToast(error);
+      return;
     }
-    const fixX = e.target.closest("[data-edit-fix-x]");
-    if (fixX) {
-      const rid = Number(fixX.dataset.editFixX);
-      const r = api.getAllPrimitives().restrictions.find(x => x.id === rid);
-      const val = parseFloat(fixX.value);
-      if (r && !Number.isNaN(val)) {
-        api.updateRestriction(rid, val, r.value2);
-        renderAll();
-      }
-    }
-    const fixY = e.target.closest("[data-edit-fix-y]");
-    if (fixY) {
-      const rid = Number(fixY.dataset.editFixY);
-      const r = api.getAllPrimitives().restrictions.find(x => x.id === rid);
-      const val = parseFloat(fixY.value);
-      if (r && !Number.isNaN(val)) {
-        api.updateRestriction(rid, r.value, val);
-        renderAll();
-      }
-    }
+    api.updateRestriction(id, editFixY ? r.value : value, editFixY ? value : r.value2);
+    renderAll();
+    showToast(`Параметр обновлён до ${value}`);
   });
 
   document.getElementById("primitivesList").addEventListener("click", (e) => {
@@ -172,6 +165,7 @@ export function bindControls() {
     rPan.classList.toggle("hidden", tab !== "restrictions");
     pPan.classList.toggle("hidden", tab !== "primitives");
     jPan.classList.toggle("hidden", tab !== "json");
+    if (tab === "json") updateJsonPanel();
 
     for (const [name, btn] of [["restrictions", rBtn], ["primitives", pBtn], ["json", jBtn]]) {
       if (name === tab) btn.setAttribute("aria-current", "true");
@@ -183,34 +177,28 @@ export function bindControls() {
   document.getElementById("rightTabPrimitives").addEventListener("click", () => switchRightTab("primitives"));
   document.getElementById("rightTabJson").addEventListener("click", () => switchRightTab("json"));
 
-  document.getElementById("btnCopyJson").addEventListener("click", () => {
-    const area = document.getElementById("jsonSerializerArea");
-    area.select();
-    document.execCommand("copy");
-    showToast("JSON-представление эскиза скопировано");
-  });
-
-  document.getElementById("btnLoadJson").addEventListener("click", () => {
+  document.getElementById("btnLoadJson").addEventListener("click", async () => {
     try {
       const area = document.getElementById("jsonSerializerArea");
-      api.loadSketch(JSON.parse(area.value));
+      const data = parseSketchInput(area.value);
+      const empty = !(data.primitives ?? data.points).length && api.getAllPrimitives().primitives.length > 0;
+      if (!(await confirmReplacement("Загрузить", { importing: true, empty }))) return;
+      api.loadSketch(data);
       resetSelection();
       nameDocument("Импортированный эскиз");
       setActiveTool("select");
       fitSketch();
       showToast("Эскиз загружен из JSON");
     } catch (err) {
-      showToast("Ошибка разбора JSON: " + err.message);
+      showToast(err instanceof SyntaxError ? "Проверьте синтаксис JSON. " + err.message : err.message);
     }
   });
 
-  // Переключение главных вкладок (Рабочее поле / Матрица Якоби / Архитектура и C++)
   function switchMainTab(tab) {
     document.getElementById("viewEditor").classList.toggle("hidden", tab !== "editor");
     document.getElementById("viewMatrix").classList.toggle("hidden", tab !== "matrix");
-    document.getElementById("viewArch").classList.toggle("hidden", tab !== "arch");
 
-    for (const [name, id] of [["editor", "tabBtnEditor"], ["matrix", "tabBtnMatrix"], ["arch", "tabBtnArch"]]) {
+    for (const [name, id] of [["editor", "tabBtnEditor"], ["matrix", "tabBtnMatrix"]]) {
       const btn = document.getElementById(id);
       if (name === tab) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
@@ -221,5 +209,4 @@ export function bindControls() {
 
   document.getElementById("tabBtnEditor").addEventListener("click", () => switchMainTab("editor"));
   document.getElementById("tabBtnMatrix").addEventListener("click", () => switchMainTab("matrix"));
-  document.getElementById("tabBtnArch").addEventListener("click", () => switchMainTab("arch"));
 }

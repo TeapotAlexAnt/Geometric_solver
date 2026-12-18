@@ -1,4 +1,5 @@
 import { api } from "./editor-api.js";
+import { parameterError } from "./input-validation.js";
 import { uiState } from "./editor-state.js";
 
 const editor = document.getElementById("dimensionEditor");
@@ -65,11 +66,9 @@ export function bindDimensionEditor(renderAll) {
     }
     const raw = input.value.trim().replace(",", ".");
     const value = Number(raw);
-    let error = "";
+    let error = parameterError(r.type, value);
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) || !Number.isFinite(value)) {
       error = "Введите конечное число.";
-    } else if (r.type === "DISTANCE" && value < 1 && value !== r.value) {
-      error = "Минимальная длина — 1 мм.";
     }
     if (error) {
       input.setCustomValidity(error);

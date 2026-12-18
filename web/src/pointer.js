@@ -59,20 +59,21 @@ export function bindPointerEvents() {
       selectRestriction(id, true);
       return;
     }
-    const world = screenToWorld(sx, sy);
+    const cursor = screenToWorld(sx, sy, false);
+    const world = uiState.snapToGrid ? screenToWorld(sx, sy) : cursor;
     const hitRadiusWorld = 11 / uiState.camera.scale;
-    let hitPt = api.queryPoint(world.x, world.y, hitRadiusWorld);
+    let hitPt = api.queryPoint(cursor.x, cursor.y, hitRadiusWorld);
     if (hitPt) {
       const selected = uiState.selectedPointIds;
       if ((uiState.activeConstraintTool || (uiState.activeTool === "select" && e.shiftKey)) &&
           selected.includes(hitPt.id)) {
-        hitPt = api.queryPoint(world.x, world.y, hitRadiusWorld, selected) ?? hitPt;
+        hitPt = api.queryPoint(cursor.x, cursor.y, hitRadiusWorld, selected) ?? hitPt;
       } else if (uiState.activeTool === "select" && !uiState.activeConstraintTool && !e.shiftKey) {
         const selectedAtHit = selected.map(api.findPoint).filter(point => point?.x === hitPt.x && point.y === hitPt.y);
         hitPt = selectedAtHit.at(-1) ?? hitPt;
       }
     }
-    const hitSeg = !hitPt ? api.querySegment(world.x, world.y, 8 / uiState.camera.scale) : null;
+    const hitSeg = !hitPt ? api.querySegment(cursor.x, cursor.y, 8 / uiState.camera.scale) : null;
 
     // Если активен режим выбора объектов для наложения ограничения
     if (uiState.activeConstraintTool) {
@@ -151,11 +152,14 @@ export function bindPointerEvents() {
     const rect = sketch.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    const world = screenToWorld(sx, sy);
-    uiState.mouseWorld = world;
+    const cursor = screenToWorld(sx, sy, false);
+    const world = uiState.snapToGrid ? screenToWorld(sx, sy) : cursor;
+    const placing = uiState.draggingPointId !== null || uiState.draggingSegmentId !== null ||
+      (!uiState.activeConstraintTool && ["point", "segment"].includes(uiState.activeTool));
+    uiState.mouseWorld = placing ? world : cursor;
 
-    document.getElementById("cursorX").textContent = world.x.toFixed(1);
-    document.getElementById("cursorY").textContent = world.y.toFixed(1);
+    document.getElementById("cursorX").textContent = uiState.mouseWorld.x.toFixed(1);
+    document.getElementById("cursorY").textContent = uiState.mouseWorld.y.toFixed(1);
 
     if (uiState.isPanning) {
       uiState.camera.x += sx - uiState.panLastScreen.x;
@@ -190,8 +194,8 @@ export function bindPointerEvents() {
     const hoveredId = marker ? Number(marker.dataset.restrictionId) : null;
     const annotationChanged = hoveredId !== uiState.hoveredRestrictionId;
     uiState.hoveredRestrictionId = hoveredId;
-    const hitPt = !marker && api.queryPoint(world.x, world.y, 11 / uiState.camera.scale);
-    const hitSeg = !marker && !hitPt ? api.querySegment(world.x, world.y, 8 / uiState.camera.scale) : null;
+    const hitPt = !marker && api.queryPoint(cursor.x, cursor.y, 11 / uiState.camera.scale);
+    const hitSeg = !marker && !hitPt ? api.querySegment(cursor.x, cursor.y, 8 / uiState.camera.scale) : null;
     const pointId = hitPt?.id ?? null;
     const segmentId = hitSeg?.id ?? null;
     const hoverChanged = pointId !== uiState.hoveredPointId || segmentId !== uiState.hoveredSegmentId;

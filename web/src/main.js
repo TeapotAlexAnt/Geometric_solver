@@ -21,7 +21,6 @@ import { bindControls } from "./controls.js";
 import { initEditorApi } from "./editor-api.js";
 import { bindPointerEvents } from "./pointer.js";
 import { loadPresetAll9Constraints } from "./presets.js";
-import { bindSourceViewer } from "./source-viewer.js";
 import { renderStaticMath } from "./math.js";
 
 async function start() {
@@ -34,7 +33,6 @@ async function start() {
     loadPresetAll9Constraints(false);
     bindControls();
     bindPointerEvents();
-    bindSourceViewer();
     badge.textContent = "WASM активен";
     badge.dataset.state = "ready";
   } catch (error) {

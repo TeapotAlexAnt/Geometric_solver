@@ -11,7 +11,6 @@
   <nav class="main-tabs" aria-label="Рабочая среда">
     <button id="tabBtnEditor" aria-current="page"><i data-icon="sketch"></i>Эскиз</button>
     <button id="tabBtnMatrix"><i data-icon="matrix"></i>Матрица</button>
-    <button id="tabBtnArch"><i data-icon="code"></i>Архитектура</button>
   </nav>
   <span id="wasmStatusBadge" role="status">Загрузка WASM…</span>
 </header>
@@ -40,22 +39,22 @@
     </div>
     <div class="bank" role="group" aria-label="Размеры">
       <div class="commands">
-        <button class="constraint-btn" data-constraint="DISTANCE" title="Задать расстояние"><i data-icon="DISTANCE"></i>Длина</button>
-        <button class="constraint-btn" data-constraint="ANGLE" title="Задать угол"><i data-icon="ANGLE"></i>Угол</button>
+        <button class="constraint-btn" data-constraint="DISTANCE" title="Задать расстояние" aria-label="Длина"><i data-icon="DISTANCE"></i>Длина</button>
+        <button class="constraint-btn" data-constraint="ANGLE" title="Задать угол" aria-label="Угол"><i data-icon="ANGLE"></i>Угол</button>
       </div>
       <span>Размеры</span>
     </div>
     <div class="bank">
       <div class="commands">
         <label title="Привязка к сетке 10 мм"><input id="snapGridToggle" type="checkbox"><i data-icon="grid"></i>Привязка</label>
-        <button id="btnClearSketch" title="Очистить весь эскиз"><i data-icon="file"></i>Очистить</button>
+        <button id="btnClearSketch" title="Очистить весь эскиз"><i data-icon="clear"></i>Очистить</button>
       </div>
       <span>Эскиз</span>
     </div>
     <div class="bank solver-bank" role="group" aria-label="Решатель">
       <div class="commands">
         <label title="При отключении точки можно двигать свободно"><input id="autoSolveToggle" type="checkbox" checked>Автопересчёт</label>
-        <button id="btnSolveNow" class="solve"><i data-icon="solve"></i>Пересчитать</button>
+        <button id="btnSolveNow" class="solve" title="Пересчитать"><i data-icon="solve"></i>Пересчитать</button>
       </div>
       <span>Решатель</span>
     </div>
@@ -69,10 +68,10 @@
     </nav>
     <div id="panelRestrictions" class="inspector-panel"><div id="restrictionsList"></div></div>
     <div id="panelPrimitives" class="inspector-panel hidden"><div id="primitivesList"></div></div>
-    <div id="panelJson" class="inspector-panel hidden"><div class="json-actions"><button id="btnCopyJson">Копировать</button><button id="btnLoadJson">Загрузить</button></div>
+    <div id="panelJson" class="inspector-panel hidden"><div class="json-actions"><button id="btnCopyJson">Копировать</button><button id="btnLoadJson">Загрузить</button><button id="btnResetJson" hidden title="Вернуть JSON текущего эскиза">Сбросить</button></div>
       <textarea id="jsonSerializerArea" aria-label="JSON эскиза" spellcheck="false"></textarea></div>
     <details class="diagnostics" open><summary>Решатель <i data-icon="chevron"></i></summary>
-      <dl><dt>Размерность СЛАУ</dt><dd id="slaeDimBadge"></dd><dt>Итерации</dt><dd id="iterValue"></dd><dt>Невязка</dt><dd id="residualValue"></dd></dl>
+      <dl><dt><span>Размер </span>СЛАУ</dt><dd id="slaeDimBadge"></dd><dt>Итерации</dt><dd id="iterValue"></dd><dt>Невязка</dt><dd id="residualValue"></dd></dl>
     </details>
   </aside>
   <section class="drawing">
@@ -96,7 +95,7 @@
     <div class="sheet">
       <svg id="cadSketch" tabindex="-1" aria-label="Рабочее поле эскиза" preserveAspectRatio="none">
         <defs>
-          <pattern id="sketchGrid" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".85" fill="#53606d"/></pattern>
+          <pattern id="sketchGrid" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".85" fill="#4b5867"/></pattern>
         </defs>
         <rect width="100%" height="100%" fill="#252d37"/>
         <rect width="100%" height="100%" fill="url(#sketchGrid)"/>
@@ -109,31 +108,33 @@
         <button type="submit" aria-label="Применить размер" title="Применить (Enter)">✓</button>
       </form>
       <div class="triad" aria-hidden="true"><svg viewBox="0 0 66 59" fill="none"><path d="M13 44V11m0 33h34" stroke="#a7b5c5" stroke-width="1.5"/><path d="m10 13 3-6 3 6m29 28 6 3-6 3" fill="#a7b5c5"/><circle cx="13" cy="44" r="3" fill="#252d37" stroke="#a7b5c5"/><text x="9" y="6">Y</text><text x="54" y="47">X</text></svg></div>
-      <div id="paramModal" role="dialog" aria-labelledby="paramModalTitle" class="hidden absolute top-4 left-1/2 -translate-x-1/2 z-30 bg-slate-900/95 backdrop-blur border border-teal-500/50 rounded-xl shadow-2xl p-3.5 w-80">
+      <dialog id="paramModal" aria-labelledby="paramModalTitle" class="border shadow-2xl p-3.5 w-80">
+        <form id="paramForm" novalidate>
           <div class="flex items-center justify-between mb-2">
             <h3 id="paramModalTitle" class="text-xs font-bold text-teal-300 uppercase tracking-wider">Параметр ограничения</h3>
-            <button id="paramModalCancel" class="text-slate-400 hover:text-white text-sm">✕</button>
+            <button id="paramModalCancel" type="button" aria-label="Закрыть" class="text-slate-400 hover:text-white text-sm">✕</button>
           </div>
           <p id="paramModalDesc" class="text-xs text-slate-300 mb-2.5">Введите требуемое значение:</p>
           <div class="flex flex-col gap-2 mb-3">
             <div>
               <label for="paramInput1" id="paramInput1Label" class="block text-[11px] text-slate-400 mb-1">Значение</label>
-              <input id="paramInput1" type="number" step="any" class="w-full px-2.5 py-1.5 rounded bg-slate-800 border border-slate-700 text-white mono text-xs focus:outline-none focus:border-teal-400" />
+              <input id="paramInput1" required type="number" step="any" class="w-full px-2.5 py-1.5 rounded bg-slate-800 border border-slate-700 text-white mono text-xs focus:outline-none focus:border-teal-400" />
             </div>
             <div id="paramInput2Wrapper" class="hidden">
               <label for="paramInput2" id="paramInput2Label" class="block text-[11px] text-slate-400 mb-1">Координата Y</label>
-              <input id="paramInput2" type="number" step="any" class="w-full px-2.5 py-1.5 rounded bg-slate-800 border border-slate-700 text-white mono text-xs focus:outline-none focus:border-teal-400" />
+              <input id="paramInput2" required type="number" step="any" class="w-full px-2.5 py-1.5 rounded bg-slate-800 border border-slate-700 text-white mono text-xs focus:outline-none focus:border-teal-400" />
             </div>
           </div>
           <div class="flex justify-end gap-2">
-            <button id="paramModalCloseBtn" class="px-3 py-1 rounded text-xs bg-slate-800 hover:bg-slate-700 text-slate-300">Отмена</button>
+            <button id="paramModalCloseBtn" type="button" class="px-3 py-1 rounded text-xs bg-slate-800 hover:bg-slate-700 text-slate-300">Отмена</button>
             <button id="paramModalApplyBtn" class="px-3 py-1 rounded text-xs bg-teal-600 hover:bg-teal-500 text-white font-semibold">Применить</button>
           </div>
-        </div>
+        </form>
+      </dialog>
     </div>
     <div class="command-line"><strong id="modePromptBadge">Выбор</strong><span id="modeHintText">Выберите геометрию или обозначение ограничения.</span></div>
   </section>
-  <footer class="statusbar"><span id="equilibriumBadge"></span><span>DOF <b id="dofValue"></b></span><span id="modelDefBadge"></span><span id="selectionSummaryBadge"></span><div class="coordinates">X <b id="cursorX">0.0</b> Y <b id="cursorY">0.0</b> мм</div></footer>
+  <footer class="statusbar"><span id="equilibriumBadge"></span><span title="Оценка по числу переменных и уравнений без проверки независимости связей">DOF ≈ <b id="dofValue"></b></span><span id="modelDefBadge"></span><span id="selectionSummaryBadge"></span><div class="coordinates">X <b id="cursorX">0.0</b> Y <b id="cursorY">0.0</b> мм</div></footer>
 </main>
   <!-- ВКЛАДКА 2: ИНСПЕКТОР МАТРИЦЫ ЯКОБИ, АНАЛИТИЧЕСКИХ ПРОИЗВОДНЫХ И СЛАУ (Слайды 27-32) -->
   <section id="viewMatrix" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-950">
@@ -143,15 +144,15 @@
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
-            <h2 class="text-base sm:text-lg font-bold text-white">Постановка задачи оптимизации и система Лагранжа (**)</h2>
+            <h2 class="text-base sm:text-lg font-bold text-white">Задача оптимизации и система Лагранжа</h2>
             <p class="text-xs text-slate-400">По материалам лекций кафедры РК6 (слайды 27–32): принцип наименьших изменений и аналитическая матрица Якоби</p>
           </div>
-          <span id="matrixStatsPill" class="px-3 py-1 rounded-full text-xs bg-blue-500/15 text-blue-300 border border-blue-500/30"></span>
+          <span id="matrixStatsPill" class="px-3 py-1 rounded-full text-xs bg-blue-500/15 text-blue-200 border border-blue-500/20"></span>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
           <div class="math-card border-amber-500/20">
-            <h3 class="font-semibold text-amber-300">Целевая функция Лагранжа</h3>
+            <h3 class="font-semibold text-amber-200">Целевая функция Лагранжа</h3>
             <div class="math-display" data-tex="\begin{aligned}
               F(\mathbf{p},\lambda) &amp;= \frac{1}{2}\sum_{i=1}^{n} w_i(p_i-p_i^\ast)^2 \\
               &amp;\quad + \sum_{j=1}^{m}\lambda_j f_j(\mathbf{p})
@@ -160,14 +161,13 @@
           </div>
 
           <div class="math-card border-teal-500/20">
-            <h3 class="font-semibold text-teal-300">Уравнения для поправки</h3>
+            <h3 class="font-semibold text-teal-200">Уравнения для поправки</h3>
             <div class="math-display" data-tex="\begin{aligned}
               \sum_{i=1}^{n}\frac{\partial f_j}{\partial p_i}\,\Delta p_i &amp;= -f_j(\mathbf{p}) \\[0.35em]
               w_i\,\Delta p_i + \sum_{j=1}^{m}\lambda_j\frac{\partial f_j}{\partial p_i}
-              &amp;= -w_i(p_i-p_i^\ast) \\[0.35em]
-              &amp;\quad i=1,\ldots,n,\qquad j=1,\ldots,m
+              &amp;= -w_i(p_i-p_i^\ast)
               \end{aligned}"></div>
-            <p class="text-slate-400">Первые производные ограничений вычисляются в текущих координатах.</p>
+            <p class="text-slate-400"><span data-tex="i=1,\ldots,n,\quad j=1,\ldots,m"></span>. Производные вычисляются в текущих координатах.</p>
           </div>
         </div>
       </div>
@@ -175,18 +175,18 @@
       <!-- Аналитические выражения производных для активных ограничений эскиза -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
         <h3 class="text-sm font-bold text-white mb-1">Уравнения ограничений и частные производные</h3>
-        <p class="text-xs text-slate-400 mb-3">Координаты после поправки
+        <p class="text-xs text-slate-400 mb-3">Производные и невязки приведены для итоговых координат
           <span data-tex="(X_i,Y_i)=(x_i+\Delta x_i,\,y_i+\Delta y_i)"></span>
         </p>
         <div id="analyticalEquationsTable" class="overflow-x-auto"></div>
       </div>
 
-      <!-- Численная матрица СЛАУ A * z = b на текущей итерации -->
+      <!-- Численная матрица СЛАУ A * z = b на первой итерации -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h3 class="text-sm font-bold text-white">Матрица Якоби <span data-tex="A\,[\Delta\mathbf{p},\lambda]^T=b"></span></h3>
-            <p class="text-xs text-slate-400">Разреженная матрица после объединения координат совпадающих точек и вектор правой части</p>
+            <p class="text-xs text-slate-400">Матрица и правая часть на первой итерации после объединения совпадающих точек</p>
           </div>
         </div>
         <div id="jacobianMatrixContainer" class="overflow-x-auto"></div>
@@ -195,98 +195,16 @@
     </div>
   </section>
 
-  <!-- ВКЛАДКА 3: АРХИТЕКТУРА БРИГАДЫ И ПОЛНЫЙ ИСХОДНЫЙ КОД C++ / EMSCRIPTEN -->
-  <section id="viewArch" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-950">
-    <div class="max-w-7xl mx-auto flex flex-col gap-6">
-
-      <!-- Интерактивная схема архитектуры бригады -->
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
-        <h2 class="text-base sm:text-lg font-bold text-white mb-1">Архитектура программного комплекса (по схеме бригады)</h2>
-        <p class="text-xs text-slate-400 mb-4">
-          Полное соответствие предоставленной архитектурной диаграмме: разделение на Backend (C++17 / Emscripten WASM) и Visualization (JS), включая `Geom Repository`, `Helper Functions (query)`, `Geom Solver`, `Core Algo` и `UseCases`.
-        </p>
-
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
-          <!-- Колонка 1: Backend Storage & Helpers -->
-          <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col gap-3">
-            <div class="text-xs font-bold uppercase tracking-wider text-purple-400">1. Backend: Хранение и запросы</div>
-            <div class="p-3 rounded-lg bg-slate-900 border border-purple-500/30">
-              <div class="font-bold text-white mb-1">Geom Repository (`GeomRepository.hpp`)</div>
-              <ul class="text-slate-300 space-y-1 text-[11px]">
-                <li>• <code class="text-purple-300">Geom = Figure[]</code>: полиморфный базовый класс <code class="mono">Figure</code> с методом <code class="mono">params()</code> и наследники <code class="mono">PointFigure</code>, <code class="mono">SegmentFigure</code></li>
-                <li>• <code class="text-purple-300">Restrictions</code>: контейнер наложенных ограничений</li>
-                <li>• <code class="text-purple-300">serializer JSON</code>: сериализация и импорт эскиза в JSON</li>
-              </ul>
-            </div>
-            <div class="p-3 rounded-lg bg-slate-900 border border-sky-500/30">
-              <div class="font-bold text-white mb-1">Helper Functions (`HelperFunctions.hpp`)</div>
-              <ul class="text-slate-300 space-y-1 text-[11px]">
-                <li>• <code class="text-sky-300">queryPointAt(x, y)</code> / <code class="text-sky-300">querySegmentAt(x, y)</code>: геометрический поиск объектов под курсором</li>
-                <li>• <code class="text-sky-300">computeDOF()</code>: подсчет степеней свободы эскиза</li>
-              </ul>
-            </div>
-          </div>
-
-          <!-- Колонка 2: Solver & Core Algo -->
-          <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col gap-3">
-            <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">2. Математическое ядро (WASM)</div>
-            <div class="p-3 rounded-lg bg-slate-900 border border-emerald-500/30">
-              <div class="font-bold text-white mb-1">Geom Solver (`GeomSolver.hpp`)</div>
-              <ul class="text-slate-300 space-y-1 text-[11px]">
-                <li>• <code class="text-emerald-300">solve(geom, restrictions, new_restrictions) → new_geom</code></li>
-                <li>• Сборка вектора варьируемых координат и аналитических производных для всех 9 типов ограничений</li>
-              </ul>
-            </div>
-            <div class="p-3 rounded-lg bg-slate-900 border border-amber-500/30">
-              <div class="font-bold text-white mb-1">Core Algo (`CoreAlgo.hpp` + `.wasm`)</div>
-              <ul class="text-slate-300 space-y-1 text-[11px]">
-                <li>• <code class="text-amber-300">solve(A, b)</code>: собственный метод Гаусса с выбором главного элемента по столбцу и регуляризацией Тихонова (без сторонних библиотек)</li>
-                <li>• <code class="text-amber-300">optimize(f, df, params)</code>: итерационный метод Ньютона для системы Лагранжа (**)</li>
-              </ul>
-            </div>
-          </div>
-
-          <!-- Колонка 3: UseCases & JS Visualization -->
-          <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col gap-3">
-            <div class="text-xs font-bold uppercase tracking-wider text-blue-400">3. UseCases, API Handler &amp; JS UI</div>
-            <div class="p-3 rounded-lg bg-slate-900 border border-blue-500/30">
-              <div class="font-bold text-white mb-1">UseCases &amp; API Handler (`UseCases.hpp`)</div>
-              <ul class="text-slate-300 space-y-1 text-[11px]">
-                <li>• <code class="text-blue-300">Render Usecase</code>: <code class="mono">getAllPrimitives() → [{point}, {line}]</code></li>
-                <li>• <code class="text-blue-300">Tool_1 Usecase</code>: создание/удаление примитивов и 9 ограничений</li>
-                <li>• <code class="text-blue-300">Pointer Usecase</code>: захват и перетаскивание узлов с пересчетом в реальном времени</li>
-              </ul>
-            </div>
-            <div class="p-3 rounded-lg bg-slate-900 border border-teal-500/30">
-              <div class="font-bold text-white mb-1">Visualization (JavaScript)</div>
-              <ul class="text-slate-300 space-y-1 text-[11px]">
-                <li>• <strong class="text-teal-300">Браузер ограничений</strong>, <strong class="text-teal-300">Рабочее поле</strong>, <strong class="text-teal-300">Панель инструментов</strong></li>
-              </ul>
-            </div>
-          </div>
-        </div>
+  <dialog id="replaceDialog" aria-labelledby="replaceTitle" aria-describedby="replaceMessage" class="border shadow-2xl p-3.5 w-80">
+    <form method="dialog">
+      <h3 id="replaceTitle" class="text-sm font-semibold">Заменить эскиз?</h3>
+      <p id="replaceMessage" class="text-xs text-slate-300 my-3"></p>
+      <div class="flex justify-end gap-2">
+        <button value="cancel" class="px-3 py-1 rounded text-xs bg-slate-800" autofocus>Отмена</button>
+        <button value="replace" id="replaceAction" class="px-3 py-1 rounded text-xs font-semibold"></button>
       </div>
-
-      <!-- Просмотрщик исходных файлов C++17 & Emscripten -->
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
-            <h3 class="text-sm font-bold text-white">Исходный код математического ядра C++17 &amp; Emscripten</h3>
-            <p class="text-xs text-slate-400">Выберите файл для просмотра или копирования</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <select id="cppFileSelect" class="px-3 py-1.5 rounded bg-slate-800 border border-slate-700 text-xs mono text-white focus:outline-none focus:border-blue-500"></select>
-            <button id="btnCopyCppCode" class="px-3 py-1.5 rounded text-xs bg-blue-600 hover:bg-blue-500 text-white font-medium transition">
-              Копировать файл
-            </button>
-          </div>
-        </div>
-        <pre id="cppCodeViewer" class="p-4 rounded-lg bg-slate-950 border border-slate-800 text-xs mono text-slate-200 overflow-x-auto max-h-[540px] leading-relaxed"></pre>
-      </div>
-
-    </div>
-  </section>
-
+    </form>
+  </dialog>
   <!-- УВЕДОМЛЕНИЯ (TOAST) -->
   <div id="toastBanner" class="hidden" role="status"></div>
 

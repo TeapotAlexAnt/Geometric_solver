@@ -1,3 +1,4 @@
+import { updateJsonPanel } from "./json-panel.js";
 import { api } from "./editor-api.js";
 import { renderSketch } from "./sketch-view.js";
 import { uiState } from "./editor-state.js";
@@ -25,10 +26,6 @@ function renderGradient(row) {
     + numberTex(value, 3)
   ));
   return '<div class="math-gradient">' + terms.join("") + "</div>";
-}
-
-function formatSketch(json) {
-  return JSON.stringify(JSON.parse(json), null, 2);
 }
 
 export function renderAll() {
@@ -60,8 +57,8 @@ function updateHeaderStatus() {
     res.current ? `${dimension} × ${dimension} ${mathMarkup(`(m=${totalEqs},\\; n=${totalVars})`)}` : "—";
 
   const eqBadge = document.getElementById("equilibriumBadge");
-  if (!res.auto_solve) {
-    eqBadge.textContent = "Автопересчёт выключен";
+  if (!res.current && state.restrictions.length) {
+    eqBadge.textContent = "Нужен пересчёт";
     eqBadge.dataset.state = "paused";
   } else if (res.converged || state.restrictions.length === 0) {
     eqBadge.textContent = "Равновесие";
@@ -75,11 +72,11 @@ function updateHeaderStatus() {
   if (state.points.length === 0) {
     defBadge.textContent = "Пустой эскиз";
   } else if (dof === 0) {
-    defBadge.textContent = "Полностью определён";
+    defBadge.textContent = "Число уравнений равно числу переменных";
   } else if (dof > 0) {
-    defBadge.textContent = `Недоопределён`;
+    defBadge.textContent = "Недоопределён";
   } else {
-    defBadge.textContent = `Переопределён`;
+    defBadge.textContent = "Избыток уравнений";
   }
 
   document.getElementById("countRestrictions").textContent = state.restrictions.length;
@@ -121,11 +118,23 @@ export function selectRestriction(id, reveal = false) {
   else row?.focus({ preventScroll: true });
 }
 
+const listMarkup = new WeakMap();
+
+// Updating solver diagnostics should not reset the model tree or its scroll offset.
+function updateList(list, html) {
+  if (listMarkup.get(list) === html && !list.querySelector("input, details:not([open]) .selected")) return;
+  listMarkup.set(list, html);
+  const panel = list.parentElement;
+  const top = panel.scrollTop;
+  list.innerHTML = html;
+  if (top) panel.scrollTop = top;
+}
+
 function renderRestrictionsBrowser() {
   const list = document.getElementById("restrictionsList");
   const { restrictions } = api.getAllPrimitives();
   if (!restrictions.length) {
-    list.innerHTML = '<p class="empty">Ограничений пока нет. Выберите связь на панели инструментов.</p>';
+    updateList(list, '<p class="empty">Ограничений пока нет. Выберите связь на панели инструментов.</p>');
     return;
   }
   const collapsed = new Map([...list.querySelectorAll("details")].map(el => [el.dataset.group, !el.open]));
@@ -138,7 +147,7 @@ function renderRestrictionsBrowser() {
   function row(r) {
     const selected = r.id === uiState.selectedRestrictionId;
     const name = RestrictionMeta[r.type].name;
-    const displayName = r.type === "DISTANCE" ? "Длина" : r.type === "ANGLE" ? "Угол" : name.replace(/ (отрезков|отрезка|точки)$/, "");
+    const displayName = r.type === "DISTANCE" ? "Длина" : r.type === "ANGLE" ? "Угол" : r.type === "POINT_ON_LINE" ? "Точка на прямой" : name.replace(/ (отрезков|отрезка|точки)$/, "");
     const value = r.type === "DISTANCE" ? `${Number(r.value.toFixed(2))} мм` : r.type === "ANGLE" ? `${Number(r.value.toFixed(2))}°` : "";
     const field = (label, attr, value) =>
       `<label>${label}<input type="number" step="any" value="${value}" data-${attr}="${r.id}"></label>`;
@@ -150,18 +159,20 @@ function renderRestrictionsBrowser() {
       } else if (r.type === "FIX_POINT") {
         inputs = field("X, мм", "edit-fix-x", r.value) + field("Y, мм", "edit-fix-y", r.value2);
       }
-      const residual = r.residual === null ? "—" : mathMarkup(numberTex(r.residual, 2));
+      const residual = r.residual === null || r.type === "COINCIDENT"
+        ? "—" : mathMarkup(numberTex(r.residual, 2));
       detail = `<div class="restriction-detail">${inputs}<footer><span>Невязка ${residual}</span>
         <button data-remove-restriction="${r.id}">Снять связь</button></footer></div>`;
     }
     return `<div class="restriction-row${selected ? " selected" : ""}"><button class="restriction-select" data-select-restriction="${r.id}" aria-expanded="${selected}">
       ${icon(r.type)}<span><strong>${displayName}</strong><small>${escapeHtml(describeRestrictionTargets(r))}</small></span><b>${value}</b></button>${detail}</div>`;
   }
-  list.innerHTML = [...groups].filter(([, items]) => items.length).map(([name, items]) => {
+  const html = [...groups].filter(([, items]) => items.length).map(([name, items]) => {
     const closed = collapsed.get(name) ?? name === "Совпадения";
     const open = !closed || items.some(r => r.id === uiState.selectedRestrictionId);
     return `<details data-group="${name}" ${open ? "open" : ""}><summary>${icon("chevron")}${name}<small>${items.length}</small></summary>${items.map(row).join("")}</details>`;
   }).join("");
+  updateList(list, html);
 }
 
 function renderPrimitivesBrowser() {
@@ -174,14 +185,13 @@ function renderPrimitivesBrowser() {
     const a = s.p1_ref, b = s.p2_ref;
     rows.push(row(s, `${escapeHtml(a.label)}–${escapeHtml(b.label)} · ${Math.hypot(a.x - b.x, a.y - b.y).toFixed(1)} мм`));
   }
-  document.getElementById("primitivesList").innerHTML = rows.join("") || '<p class="empty">В эскизе пока нет объектов.</p>';
+  updateList(document.getElementById("primitivesList"), rows.join("") || '<p class="empty">В эскизе пока нет объектов.</p>');
 }
 
-function updateJsonPanel() {
-  const area = document.getElementById("jsonSerializerArea");
-  if (document.activeElement !== area) {
-    area.value = formatSketch(api.serializeSketch());
-  }
+function matrixNumber(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value === 0) return "0";
+  return Math.abs(value) < 0.01 ? value.toExponential(2) : value.toFixed(2);
 }
 
 function renderMatrixInspector() {
@@ -207,7 +217,7 @@ function renderMatrixInspector() {
       const meta = RestrictionMeta[item.restriction.type];
       rowsHtml += `
         <tr class="border-b border-slate-800/80">
-          <td class="py-2 px-3 text-amber-300">${mathMarkup(`f_{${item.eqIndex}}`)}</td>
+          <td class="py-2 px-3 text-amber-200">${mathMarkup(`f_{${item.eqIndex}}`)}</td>
           <td class="py-2 px-3 text-slate-200 font-medium">${meta.name} (${escapeHtml(describeRestrictionTargets(item.restriction))})</td>
           <td class="py-2 px-3 text-slate-200">${mathMarkup(item.tex)}</td>
           <td class="py-2 px-3 text-teal-200">${renderGradient(item)}</td>
@@ -244,9 +254,9 @@ function renderMatrixInspector() {
   for (const [i, tex] of colLabels.entries()) {
     const point = i < variableCount ? escapeHtml(variableLabels[Math.floor(i / 2)]) : "";
     const label = point ? `<span class="math-point-label" title="${point}">${point}</span>` : "";
-    thead += `<th class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-sky-300 text-right">${mathMarkup(tex)}${label}</th>`;
+    thead += `<th class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-sky-200 text-right">${mathMarkup(tex)}${label}</th>`;
   }
-  thead += `<th class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-amber-300 text-right">Правая часть ${mathMarkup("b")}</th>`;
+  thead += `<th class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-amber-200 text-right">Правая часть ${mathMarkup("b")}</th>`;
 
   let tbody = "";
   for (let r = 0; r < A.length; r++) {
@@ -256,13 +266,13 @@ function renderMatrixInspector() {
     tbody += `<tr><td class="py-1 px-2 border border-slate-800 text-slate-300 bg-slate-950/50">${rowLabel}</td>`;
     for (let c = 0; c < A.length; c++) {
       const val = row.has(c) ? row.get(c) : 0;
-      const isNonZero = Math.abs(val) > 1e-8;
-      const cellClass = isNonZero ? "text-emerald-300 font-semibold bg-emerald-950/20" : "text-slate-600";
-      const coefficient = val === null ? "—" : isNonZero ? val.toFixed(2) : "0";
+      const isNonZero = Number.isFinite(val) && val !== 0;
+      const cellClass = isNonZero ? "text-emerald-200 font-medium bg-emerald-950/20" : "text-slate-500";
+      const coefficient = matrixNumber(val);
       tbody += `<td class="py-1 px-2 border border-slate-800 text-right ${cellClass}">${coefficient}</td>`;
     }
-    const bVal = Number.isFinite(b[r]) ? b[r].toFixed(2) : "—";
-    tbody += `<td class="py-1 px-2 border border-slate-800 text-right text-amber-300 font-semibold bg-amber-950/15">${bVal}</td></tr>`;
+    const bVal = matrixNumber(b[r]);
+    tbody += `<td class="py-1 px-2 border border-slate-800 text-right text-amber-200 font-semibold bg-amber-950/15">${bVal}</td></tr>`;
   }
 
   matContainer.innerHTML = `

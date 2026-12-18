@@ -1,11 +1,13 @@
 import { api } from "./editor-api.js";
-import { showToast, uiState } from "./editor-state.js";
+import { parameterError } from "./input-validation.js";
+import { showToast, uiState, resetSelection } from "./editor-state.js";
 import { renderAll } from "./panels.js";
 import { RestrictionMeta } from "./restriction-meta.js";
 
 export function setActiveTool(toolName) {
-  document.getElementById("paramModal").classList.add("hidden");
+  document.getElementById("paramModal").close();
   uiState.pendingModalCallback = null;
+  if (toolName !== "select") resetSelection();
   uiState.activeTool = toolName;
   uiState.activeConstraintTool = null;
   uiState.segmentStart = null;
@@ -15,33 +17,38 @@ export function setActiveTool(toolName) {
   renderAll();
 }
 
-function openParamModal({ title, desc, label1, default1, label2 = null, default2 = 0 }, onConfirm) {
+function openParamModal(type, { title, desc, label1, default1, label2 = null, default2 = 0 }, onConfirm) {
   const modal = document.getElementById("paramModal");
   document.getElementById("paramModalTitle").textContent = title;
   document.getElementById("paramModalDesc").textContent = desc;
   document.getElementById("paramInput1Label").textContent = label1;
   const in1 = document.getElementById("paramInput1");
-  in1.value = Number(default1).toFixed(1);
+  in1.value = Number(default1.toFixed(6));
+  in1.setCustomValidity("");
 
   const wrap2 = document.getElementById("paramInput2Wrapper");
   const in2 = document.getElementById("paramInput2");
+  in2.disabled = !label2;
+  in2.setCustomValidity("");
   if (label2) {
     wrap2.classList.remove("hidden");
     document.getElementById("paramInput2Label").textContent = label2;
-    in2.value = Number(default2).toFixed(1);
+    in2.value = Number(default2.toFixed(6));
   } else {
     wrap2.classList.add("hidden");
   }
 
   uiState.pendingModalCallback = () => {
-    const v1 = parseFloat(in1.value);
-    const v2 = parseFloat(in2.value);
-    if (Number.isNaN(v1)) return;
-    modal.classList.add("hidden");
-    onConfirm(v1, Number.isNaN(v2) ? 0 : v2);
+    for (const input of label2 ? [in1, in2] : [in1]) {
+      input.setCustomValidity(parameterError(type, input.valueAsNumber));
+      if (!input.reportValidity()) return;
+    }
+    uiState.pendingModalCallback = null;
+    modal.close();
+    onConfirm(in1.valueAsNumber, in2.valueAsNumber);
   };
 
-  modal.classList.remove("hidden");
+  modal.showModal();
   in1.focus();
   in1.select();
 }
@@ -74,19 +81,19 @@ export function tryApplyConstraintFromSelection(type) {
       }
     }
     if (p1 && p2) {
-      const curDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-      openParamModal({
+      const curDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      openParamModal(type, {
         title: "Ограничение: Расстояние (d)",
         desc: `Задайте расстояние между ${p1.label} и ${p2.label}:`,
         label1: "Расстояние d (мм):",
         default1: curDist
       }, (val) => {
-        api.applyRestriction("DISTANCE", [p1.id, p2.id], sId, Math.max(1, val));
+        api.applyRestriction("DISTANCE", [p1.id, p2.id], sId, val);
         uiState.selectedPointIds = [];
         uiState.selectedSegmentIds = [];
         uiState.activeConstraintTool = null;
 
-        showToast(`Наложено расстояние d = ${val.toFixed(1)} мм`);
+        showToast(`Наложено расстояние d = ${val} мм`);
         renderAll();
       });
       return true;
@@ -136,17 +143,17 @@ export function tryApplyConstraintFromSelection(type) {
       const dot = ux * vx + uy * vy;
       const l1 = Math.max(1e-9, Math.hypot(ux, uy)), l2 = Math.max(1e-9, Math.hypot(vx, vy));
       const curAngle = Math.acos(Math.max(-1, Math.min(1, dot / (l1 * l2)))) * 180 / Math.PI;
-      openParamModal({
+      openParamModal(type, {
         title: "Угол между отрезками",
         desc: `Задайте угол между отрезками ${s1.label} и ${s2.label}:`,
         label1: "Угол в градусах",
-        default1: curAngle || 60
+        default1: curAngle
       }, (val) => {
         api.applyRestriction("ANGLE", [s1.p1_id, s1.p2_id, s2.p1_id, s2.p2_id], [s1.id, s2.id], val);
         uiState.selectedSegmentIds = [];
         uiState.activeConstraintTool = null;
 
-        showToast(`Задан угол ${val.toFixed(1)}°`);
+        showToast(`Задан угол ${val}°`);
         renderAll();
       });
       return true;
@@ -171,7 +178,7 @@ export function tryApplyConstraintFromSelection(type) {
   if (type === "FIX_POINT" && pts.length >= 1) {
     const pt = api.findPoint(pts[0]);
     if (pt) {
-      openParamModal({
+      openParamModal(type, {
         title: `Фиксация точки ${pt.label}`,
         desc: "Задайте координаты фиксации.",
         label1: "Координата X, мм",
@@ -183,7 +190,7 @@ export function tryApplyConstraintFromSelection(type) {
         uiState.selectedPointIds = [];
         uiState.activeConstraintTool = null;
 
-        showToast(`Точка ${pt.label} зафиксирована в (${xc.toFixed(1)}, ${yc.toFixed(1)})`);
+        showToast(`Точка ${pt.label} зафиксирована в (${xc}, ${yc})`);
         renderAll();
       });
       return true;
@@ -196,7 +203,7 @@ export function tryApplyConstraintFromSelection(type) {
 export function activateConstraintButton(type) {
   uiState.selectedRestrictionId = null;
   uiState.hoveredRestrictionId = null;
-  document.getElementById("paramModal").classList.add("hidden");
+  document.getElementById("paramModal").close();
   uiState.pendingModalCallback = null;
   // Если нужные объекты уже выделены — сразу применяем ограничение
   if (tryApplyConstraintFromSelection(type)) return;
@@ -211,7 +218,7 @@ export function activateConstraintButton(type) {
 }
 
 const toolInfo = {
-  select: ["Выбор", "Тяните рамку для выбора. Для сдвига вида удерживайте колёсико или второй щелчок трекпада."],
+  select: ["Выбор", "Тяните рамку для выбора. Сдвиг вида — средняя или правая кнопка мыши."],
   point: ["Точка", "Укажите положение новой точки."],
   segment: ["Отрезок", "Укажите начало и конец. Щелчок по точке связывает концы."],
   delete: ["Удаление", "Выберите точку или отрезок для удаления."]
@@ -227,15 +234,15 @@ export function updateToolDisplay() {
   const [name, hint] = toolInfo[uiState.activeTool];
   document.getElementById("modePromptBadge").textContent = type ? RestrictionMeta[type].name : name;
   const hints = {
-    COINCIDENT: "Кликните последовательно по 2 точкам на рабочем поле для их совмещения.",
-    DISTANCE: "Кликните по 1 отрезку или по 2 точкам для задания расстояния d.",
-    PARALLEL: "Кликните последовательно по 2 отрезкам для наложения параллельности.",
-    PERPENDICULAR: "Кликните последовательно по 2 отрезкам для наложения перпендикулярности.",
-    VERTICAL: "Кликните по 1 отрезку (или 2 точкам), чтобы сделать его вертикальным.",
-    HORIZONTAL: "Кликните по 1 отрезку (или 2 точкам), чтобы сделать его горизонтальным.",
+    COINCIDENT: "Выберите две точки для совмещения.",
+    DISTANCE: "Выберите отрезок или две точки.",
+    PARALLEL: "Выберите два отрезка.",
+    PERPENDICULAR: "Выберите два отрезка.",
+    VERTICAL: "Выберите отрезок или две точки.",
+    HORIZONTAL: "Выберите отрезок или две точки.",
     ANGLE: "Выберите два отрезка, чтобы задать угол в градусах.",
-    POINT_ON_LINE: "Кликните по 1 точке и по 1 отрезку (в любом порядке).",
-    FIX_POINT: "Кликните по точке, которую необходимо зафиксировать в пространстве."
+    POINT_ON_LINE: "Выберите точку и отрезок в любом порядке.",
+    FIX_POINT: "Выберите точку для фиксации."
   };
   let prompt = hints[type] || hint;
   if (!type && uiState.activeTool === "select") {
@@ -245,7 +252,7 @@ export function updateToolDisplay() {
         ? "Двойной щелчок по размеру — изменить. Delete — снять связь."
         : "Delete — снять связь. Esc — снять выделение.";
     } else if (uiState.selectedPointIds.length || uiState.selectedSegmentIds.length) {
-      prompt = "Delete — удалить выделение. Shift + щелчок — изменить состав выделения.";
+      prompt = "Delete — удалить. Shift + щелчок — изменить выделение.";
     }
   }
   document.getElementById("modeHintText").textContent = prompt;

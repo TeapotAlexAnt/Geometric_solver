@@ -63,14 +63,24 @@ function getAllPrimitives() {
   return snapshot;
 }
 
+function nextLabel(prefix) {
+  const used = new Set(getAllPrimitives().primitives.map(item => item.label));
+  for (let i = 1; ; i++) {
+    const name = prefix + i;
+    if (used.has(name)) continue;
+    if (prefix === "L" && (used.has(name + ".1") || used.has(name + ".2"))) continue;
+    return name;
+  }
+}
+
 export const api = {
   getAllPrimitives,
   findPoint: id => getAllPrimitives().points.find(point => point.id === id),
   findSegment: id => getAllPrimitives().segments.find(segment => segment.id === id),
-  createPoint: (x, y) => update("createPoint", x, y, `P${getAllPrimitives().standalonePoints.length + 1}`),
+  createPoint: (x, y) => update("createPoint", x, y, nextLabel("P")),
   createSegment: (start, end) => update(
     "createSegmentAt", start.x, start.y, end.x, end.y, start.id ?? 0, end.id ?? 0,
-    `L${getAllPrimitives().segments.length + 1}`
+    nextLabel("L")
   ),
   deletePrimitive: id => update("deletePrimitive", id),
   deletePrimitives: ids => update("deletePrimitives", ids),

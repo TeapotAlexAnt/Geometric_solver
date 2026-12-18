@@ -12,9 +12,10 @@ const grid = document.getElementById("sketchGrid");
 const geometry = document.getElementById("sketchGeometry");
 const rulers = document.getElementById("sketchRulers");
 const viewport = { width: 0, height: 0 };
+let fittedCamera;
 const profilesBySnapshot = new WeakMap();
 const ink = "#e9edf4";
-const relationInk = "#94c6eb";
+const relationInk = "#afd6fa";
 const accent = "#ffc66e";
 
 function svg(tag, attributes = {}, text) {
@@ -79,16 +80,20 @@ export function fitSketch() {
       (height - 95) * 0.72 / Math.max(1, maxY - minY)));
     uiState.camera = { x: -(minX + maxX) / 2 * scale + 8, y: (minY + maxY) / 2 * scale + 6, scale };
   }
+  fittedCamera = { ...uiState.camera };
   renderSketch();
 }
 
 export function observeSketchSize() {
   new ResizeObserver(([{ contentRect: { width, height } }]) => {
-    if (!width || !height) return;
+    if (!width || !height || (width === viewport.width && height === viewport.height)) return;
     const first = !viewport.width;
     Object.assign(viewport, { width, height });
     sketch.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    if (first) fitSketch();
+    // Only refit a view the user has not manually zoomed or panned.
+    const { x, y, scale } = uiState.camera;
+    const stillFitted = fittedCamera && x === fittedCamera.x && y === fittedCamera.y && scale === fittedCamera.scale;
+    if (first || stillFitted) fitSketch();
     else renderSketch();
   }).observe(sketch);
 }
@@ -104,8 +109,8 @@ function drawGrid(frame) {
   }
 
   const dash = { "stroke-dasharray": "7 3 1 3" };
-  frame.append(line({ x, y: 0 }, { x, y: height }, "#52636e", 1, dash),
-    line({ x: 0, y }, { x: width, y }, "#55616e", 1, dash));
+  frame.append(line({ x, y: 0 }, { x, y: height }, "#596a7b", 1, dash),
+    line({ x: 0, y }, { x: width, y }, "#596a7b", 1, dash));
   const ticks = document.createDocumentFragment();
   ticks.append(svg("path", { d: `M0 0H${width}V19H19V${height}H0Z`, fill: "#202630" }));
   for (const [horizontal, start, limit] of [[true, x, width], [false, y, height]]) {
@@ -114,9 +119,9 @@ function drawGrid(frame) {
     const first = Math.ceil((20 - start) / step);
     for (let pos = 20 + ((start - 20) % step + step) % step, i = 0; pos < limit; pos += step, i++) {
       const n = first + i, major = n % spacing === 0;
-      ticks.append(svg("path", { d: horizontal ? `M${pos} 19v-${major ? 6 : 3}` : `M19 ${pos}h-${major ? 6 : 3}`, stroke: "#586675" }));
+      ticks.append(svg("path", { d: horizontal ? `M${pos} 19v-${major ? 6 : 3}` : `M19 ${pos}h-${major ? 6 : 3}`, stroke: "#68788b" }));
       if (major) ticks.append(label(horizontal ? pos + 3 : 0, horizontal ? 11 : 0,
-        (horizontal ? n : -n) * unit, { "font-size": 9, fill: "#acb7c3",
+        (horizontal ? n : -n) * unit, { "font-size": 10, fill: "#bdc8d4",
           ...(!horizontal && { transform: `translate(11 ${pos - 3}) rotate(-90)` }) }));
     }
   }
@@ -129,23 +134,45 @@ function midpoint(a, b) {
 }
 
 // Lay out screen-space labels independently of model coordinates and zoom.
-function placeLabel(preferred, width, occupied, maxRings) {
-  const height = 20;
-  // Search around the anchor before pushing a stack of coincident links farther out.
-  const free = (x, y) => !occupied.some(box => Math.abs(x - box.x) < (width + box.width) / 2 + 3 &&
-    Math.abs(y - box.y) < (height + box.height) / 2 + 2);
-  if (free(preferred.x, preferred.y)) {
-    occupied.push({ ...preferred, width, height });
-    return preferred;
-  }
+function placeLabel(preferred, width, occupied, maxRings, strokes = []) {
+  const reserve = (x, y) => {
+    if (strokes.length && (x - width / 2 < 20 || x + width / 2 > viewport.width ||
+        y < 30 || y > viewport.height - 11)) return;
+    if (occupied.some(box => Math.abs(x - box.x) < (width + box.width) / 2 + 3 &&
+        Math.abs(y - box.y) < (box.height ?? 20) / 2 + 12)) return;
+    // A stroke passing behind an angle value can look like part of the number.
+    if (strokes.some(([a, b]) => {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.abs(a.x + t * dx - x) < width / 2 && Math.abs(a.y + t * dy - y) < 12;
+    })) return;
+    const slot = { x, y, width };
+    occupied.push(slot);
+    return slot;
+  };
+  const initial = reserve(preferred.x, preferred.y);
+  if (initial) return initial;
   for (let ring = 1; ring <= maxRings; ring++) {
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [-1, 1]]) {
-      const x = preferred.x + dx * (width + 4) * ring;
-      const y = preferred.y + dy * (height + 3) * ring;
-      if (!free(x, y)) continue;
-      occupied.push({ x, y, width, height });
-      return { x, y };
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [1, 1], [-1, -1], [-1, 1]]) {
+      const slot = reserve(preferred.x + dx * (width + 4) * ring, preferred.y + dy * 23 * ring);
+      if (slot) return slot;
     }
+  }
+}
+
+// Names use the remaining space. Hovering a point must never displace a dimension.
+function drawPrimitiveName(frame, occupied, strokes, { point, text, fill, vertical, endpoint }) {
+  const width = text.length * 7 + 4;
+  const dx = width / 2 + 8;
+  const offsets = endpoint ? [[dx, -18], [-dx, -18], [dx, 18], [-dx, 18], [dx + 10, 0], [-dx - 10, 0]]
+    : vertical ? [[dx, 0], [-dx, 0], [dx, 24], [-dx, 24]]
+    : [[0, -15], [0, 15], [-width - 10, -15], [width + 10, -15]];
+  for (const [ox, oy] of offsets) {
+    const x = point.x + ox, y = point.y + oy;
+    if (x - width / 2 < 20 || x + width / 2 > viewport.width || y < 28 || y > viewport.height - 9) continue;
+    if (!placeLabel({ x, y }, width, occupied, 0, strokes)) continue;
+    frame.append(label(x, y, text, { class: "primitive-label", fill, "text-anchor": "middle", "dominant-baseline": "central" }));
+    return;
   }
 }
 
@@ -170,7 +197,8 @@ function drawAngle(group, [a, b, c, d]) {
     svg("path", { d: dArc, fill: "none", stroke: "currentColor" }),
     svg("path", { d: dArc, fill: "none", stroke: "transparent", "stroke-width": 9, class: "dim-hit" }));
   const bisector = Math.atan2(u.y, u.x) + Math.atan2(cross, u.x * v.x + u.y * v.y) / 2;
-  return { x: vertex.x + (radius + 15) * Math.cos(bisector), y: vertex.y + (radius + 15) * Math.sin(bisector) };
+  const along = distance => ({ x: vertex.x + distance * Math.cos(bisector), y: vertex.y + distance * Math.sin(bisector) });
+  return { ...along(radius + 15), arc: along(radius) };
 }
 
 // Measure the available space on the drawing, including short segments in large sketches.
@@ -190,7 +218,7 @@ function showAnnotation(r, positions, edgeLengths) {
   return Math.min(span(a, b), d ? span(c, d) : Infinity) >= 80;
 }
 
-function drawAnnotation(lines, labels, r, positions, occupied, sketchCenter, edges, selected, hovered) {
+function drawAnnotation(lines, labels, r, positions, occupied, sketchCenter, edges, dimensions, selected, hovered) {
   const pts = r.p_ids.map(id => positions.get(id));
   const [a, b = a] = pts;
   const dim = r.type === "DISTANCE", angle = r.type === "ANGLE";
@@ -220,8 +248,9 @@ function drawAnnotation(lines, labels, r, positions, occupied, sketchCenter, edg
     const start = offset(a, 36), end = offset(b, 36);
     anchor = midpoint(start, end);
     preferred = anchor;
+    dimensions.push([start, end]);
     dimensionLine = line(start, end, "currentColor");
-    group.append(line(a, offset(a, 42), "currentColor", 0.8), line(b, offset(b, 42), "currentColor", 0.8),
+    group.append(line(offset(a, 5), offset(a, 42), "currentColor", 0.8), line(offset(b, 5), offset(b, 42), "currentColor", 0.8),
       dimensionLine, line(start, end, "transparent", 9, { class: "dim-hit" }));
     if (length > 12) {
       for (const [point, sign] of [[start, 1], [end, -1]]) {
@@ -230,8 +259,8 @@ function drawAnnotation(lines, labels, r, positions, occupied, sketchCenter, edg
       }
     }
   } else if (angle) {
-    anchor = drawAngle(group, pts);
-    preferred = anchor;
+    preferred = drawAngle(group, pts);
+    anchor = preferred.arc ?? preferred;
   } else if (r.type === "PARALLEL" && pts.length >= 4) {
     anchor = midpoint(pts[2], pts[3]);
     preferred = { x: anchor.x + 20, y: anchor.y + 15 };
@@ -254,14 +283,16 @@ function drawAnnotation(lines, labels, r, positions, occupied, sketchCenter, edg
     preferred = r.type === "FIX_POINT" ? { x: a.x - 18, y: a.y + 24 } : { x: a.x - 17, y: a.y - 15 };
   }
   const value = dim || angle ? Number(r.value.toFixed(2)) + (angle ? "°" : "") : "";
-  const width = value ? Math.max(36, value.length * 8 + 12) : 21;
+  const width = value ? Math.max(36, value.length * 9 + 12) : 21;
   if (preferred.x < -width || preferred.x > viewport.width + width ||
       preferred.y < -20 || preferred.y > viewport.height + 20) {
     // A long dimension can cross the viewport even with its number off screen.
     if (group.childElementCount) lines.append(group);
     return;
   }
-  const at = placeLabel(preferred, width, occupied, selected ? Infinity : uiState.camera.scale >= 3 ? 2 : 1);
+  const rings = selected ? occupied.length + 1 : uiState.camera.scale >= 3 ? 2 : 1;
+  const clearAngle = angle && placeLabel(preferred, width, occupied, 2, [...dimensions, ...edges]);
+  const at = clearAngle || placeLabel(preferred, width, occupied, rings);
   if (!at) return;
   if (dimensionLine && at.x === anchor.x && at.y === anchor.y) {
     // Interrupt the dimension stroke at its reading, leaving the underlying profile visible.
@@ -276,8 +307,11 @@ function drawAnnotation(lines, labels, r, positions, occupied, sketchCenter, edg
     }
   }
   if (group.childElementCount) lines.append(group);
-  if (Math.hypot(at.x - anchor.x, at.y - anchor.y) > 26) {
-    group.append(line(anchor, at, "currentColor", 0.8));
+  if (Math.hypot(at.x - anchor.x, at.y - anchor.y) > 26 || (angle && (at.x !== preferred.x || at.y !== preferred.y))) {
+    // Stop leaders at the edge of the label rather than drawing through it.
+    const dx = anchor.x - at.x, dy = anchor.y - at.y;
+    const t = Math.min(1, width / 2 / Math.abs(dx), 10 / Math.abs(dy));
+    group.append(line(anchor, { x: at.x + dx * t, y: at.y + dy * t }, "currentColor", 0.8));
     if (!group.parentNode) lines.append(group);
   }
   const mark = svg("g", attributes);
@@ -332,6 +366,7 @@ export function renderSketch() {
   }).join("L") + "Z").join(" ");
   if (outline) frame.append(svg("path", { d: outline, class: "closed-profile", "fill-rule": "evenodd" }));
   const occupied = [];
+  const names = [];
   const edges = [];
   const edgeLengths = new Map();
   for (const s of segments) {
@@ -346,9 +381,9 @@ export function renderSketch() {
     const hover = !hits && (uiState.hoveredSegmentId === s.id || hovered?.seg_ids.includes(s.id));
     const g = svg("g", { "data-primitive-id": s.id, "data-primitive-type": "line", "data-selected": !!active });
     g.append(line(a, b, active ? highlight : hover ? relationInk : ink, active || hover ? 3 : 2));
-    const mid = midpoint(a, b);
     if (active || hover || (pixels >= 110 && uiState.camera.scale >= 2.4)) {
-      g.append(label(mid.x + 4, mid.y - 9, s.label, { class: "primitive-label", fill: active ? highlight : "#a7b5c3" }));
+      names.push({ point: midpoint(a, b), text: s.label, fill: active ? highlight : hover ? relationInk : "#b2c0cf",
+        vertical: Math.abs(b.y - a.y) > Math.abs(b.x - a.x) });
     }
     frame.append(g);
   }
@@ -370,12 +405,12 @@ export function renderSketch() {
     if (active || hover) g.append(svg("circle", {
       cx: x, cy: y, r: 7, fill: "none", stroke: active ? highlight : relationInk, "stroke-width": 1
     }));
-    const style = { fill: active ? highlight : hover ? "#ffd08c" : "#27303b", stroke: active ? highlight : ink, "stroke-width": 1.5 };
+    const style = { fill: active ? highlight : hover ? relationInk : "#252d37", stroke: active ? highlight : ink, "stroke-width": 1.5 };
     const markerSize = uiState.camera.scale < 1.3 && !active && !hover ? 1.5 : 2.7;
     g.append(p.type === "endpoint" ? svg("rect", { x: x - markerSize, y: y - markerSize, width: markerSize * 2, height: markerSize * 2, ...style }) :
       svg("circle", { cx: x, cy: y, r: 3.5, ...style }));
     if ((!hits && uiState.hoveredPointId === p.id) || picked || (p.type === "point" && uiState.camera.scale >= 1.3)) {
-      g.append(label(x + 7, y - 8, p.label, { class: "primitive-label" }));
+      names.push({ point: { x, y }, text: p.label, fill: active ? highlight : hover ? relationInk : ink, endpoint: true });
     }
     frame.append(g);
     occupied.push({ x, y, width: 10, height: 10 });
@@ -385,14 +420,20 @@ export function renderSketch() {
     y: points.reduce((sum, p) => sum + positions.get(p.id).y, 0) / points.length
   } : origin();
   const labels = document.createDocumentFragment();
-  const isDimension = r => r.type === "DISTANCE" || r.type === "ANGLE";
+  const dimensions = [];
   // Give dimensions their nominal placement and paint every label above the hit lines.
-  const visible = restrictions.filter(r => r !== selected && showAnnotation(r, positions, edgeLengths));
-  const ordered = [...visible.filter(isDimension), ...visible.filter(r => !isDimension(r))];
-  if (selected) ordered.unshift(selected);
+  const visible = restrictions.filter(r => showAnnotation(r, positions, edgeLengths));
+  const ordered = [
+    ...visible.filter(r => r.type === "DISTANCE"),
+    ...visible.filter(r => r.type === "ANGLE"),
+    ...visible.filter(r => r.type !== "DISTANCE" && r.type !== "ANGLE")
+  ];
+  if (selected && !visible.includes(selected)) ordered.push(selected);
   for (const r of ordered) {
-    drawAnnotation(frame, labels, r, positions, occupied, center, edges, r === selected, r === hovered);
+    drawAnnotation(frame, labels, r, positions, occupied, center, edges, dimensions, r === selected, r === hovered);
   }
+  const strokes = [...edges, ...dimensions];
+  for (const name of names) drawPrimitiveName(frame, occupied, strokes, name);
   frame.append(labels);
   if (hits) {
     frame.append(svg("rect", {
