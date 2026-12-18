@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "${OSTYPE:-}" == "msys"* || "${OSTYPE:-}" == "cygwin"* ]]; then
-  root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -W)"
-else
-  root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-fi
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$root"
 
 mode="${1:-release}"
 case "$mode" in
@@ -18,16 +15,15 @@ if ! command -v emcmake >/dev/null; then
   echo "Emscripten (emcmake) is required on PATH." >&2
   exit 1
 fi
-
 if ! command -v cmake >/dev/null; then
   echo "CMake is required on PATH." >&2
   exit 1
 fi
 
-build_dir="$root/.build/wasm/$mode"
+build_dir=".build/wasm/$mode"
 export EM_CACHE="${EM_CACHE:-$root/.build/emscripten-cache}"
 
-emcmake cmake -S "$root" -B "$build_dir" \
+emcmake cmake -S . -B "$build_dir" \
   -DCMAKE_BUILD_TYPE="$build_type" \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DGEOM_EMSCRIPTEN_SYSROOT="$(em-config CACHE)/sysroot"

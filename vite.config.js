@@ -11,7 +11,9 @@ const cppDirs = ["src", "include"].map(dir => resolve(projectRoot, dir));
 const buildFiles = [buildScript, resolve(projectRoot, "CMakeLists.txt")];
 
 function compileWasm(mode) {
-  execFileSync("bash", [buildScript, mode], { cwd: projectRoot, stdio: "inherit" });
+  const bash = process.env.GEOM_BASH || "bash";
+  const script = buildScript.replace(/\\/g, "/");
+  execFileSync(bash, [script, mode], { cwd: projectRoot, stdio: "inherit" });
 }
 
 function watchWasm() {
