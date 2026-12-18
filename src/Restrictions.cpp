@@ -49,7 +49,10 @@ void Restriction::evaluateAnalytical(const std::vector<double>& X,
     auto idxX = [&](int pid) -> int { return pointIdToVarIdx.at(pid); };
     auto idxY = [&](int pid) -> int { return pointIdToVarIdx.at(pid) + 1; };
 
-    switch (type) {
+    // В крайних углах производная косинуса равна нулю. Используем уравнение
+    // параллельности, а направление (0 или 180°) проверяется в GeomSolver.
+    const bool collinear = type == RestrictionType::ANGLE && (value == 0 || value == 180);
+    switch (collinear ? RestrictionType::PARALLEL : type) {
     case RestrictionType::COINCIDENT: {
         // Слайд 28, п. 1:
         // f1 = (x2 + dx2) - (x1 + dx1) = 0

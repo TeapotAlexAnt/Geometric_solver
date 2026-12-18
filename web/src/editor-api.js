@@ -29,12 +29,24 @@ function getAllPrimitives() {
 
   const details = [];
   const { current, final_residuals: residuals, final_gradients: gradients } = state.solver;
+  const invalidDirections = new Set(state.solver.invalid_directions);
   const restrictions = state.restrictions.map(item => {
-    const { equations } = RestrictionMeta[item.type];
+    const coincidence = item.type === "COINCIDENT";
+    let { equations } = RestrictionMeta[item.type];
+    if (coincidence && state.solver.expanded_coincidences) equations = ["X_2-X_1=0", "Y_2-Y_1=0"];
+    if (item.type === "ANGLE" && (item.value === 0 || item.value === 180)) {
+      equations = RestrictionMeta.PARALLEL.equations;
+    }
     const row = details.length;
     const values = residuals.slice(row, row + equations.length);
-    const residual = current && values.every(Number.isFinite) ? Math.max(...values.map(Math.abs), 0) : null;
-    const restriction = { ...item, residual };
+    let residual = null;
+    if (current && coincidence) {
+      const [a, b] = item.p_ids.map(id => pointById.get(id));
+      residual = Math.hypot(a.x - b.x, a.y - b.y);
+    } else if (current && values.length && values.every(Number.isFinite)) {
+      residual = Math.max(...values.map(Math.abs));
+    }
+    const restriction = { ...item, residual, invalidDirection: invalidDirections.has(item.id) };
     for (const tex of equations) {
       const index = details.length;
       details.push({

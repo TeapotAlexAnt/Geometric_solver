@@ -1,3 +1,4 @@
+#include "../include/HelperFunctions.hpp"
 #include "../include/UseCases.hpp"
 #include <cassert>
 #include <cmath>
@@ -250,6 +251,81 @@ int main() {
         api.setAutoSolve(true);
         assert(api.getLastSolveResult().converged);
         assert(pin->x == start->x && pin->y == start->y && std::hypot(pin->x, pin->y) < 1e-6);
+    }
+
+    // Параллельные исходные отрезки не должны превращаться в точки при задании угла.
+    for (const auto type : {RestrictionType::ANGLE, RestrictionType::PERPENDICULAR}) {
+        for (double size : {1.0, 100.0, 1000.0}) {
+            ApiHandler api;
+            const auto& repo = api.getRepository();
+            const auto* a = repo.findSegment(api.createSegmentAt(0, 0, size, 0));
+            const auto* b = repo.findSegment(api.createSegmentAt(0, 30, size, 30));
+            api.applyRestriction(static_cast<int>(type), {a->p1_id, a->p2_id, b->p1_id, b->p2_id},
+                                 {a->id, b->id}, 90);
+            const double ux = a->p2_ref->x - a->p1_ref->x, uy = a->p2_ref->y - a->p1_ref->y;
+            const double vx = b->p2_ref->x - b->p1_ref->x, vy = b->p2_ref->y - b->p1_ref->y;
+            assert(api.getLastSolveResult().converged);
+            assert(std::hypot(ux, uy) > size / 2 && std::hypot(vx, vy) > size / 2);
+            assert(std::abs(ux * vx + uy * vy) < 1e-6 * size * size);
+        }
+    }
+
+    // Две одинаковые фиксации дают только две независимые строки.
+    {
+        ApiHandler api;
+        auto& repo = api.getRepository();
+        const int a = api.createPoint(0, 0), b = api.createPoint(10, 0);
+        const int fix = static_cast<int>(RestrictionType::FIX_POINT);
+        api.applyRestriction(fix, {a}, {}, 0, 0);
+        api.applyRestriction(fix, {a}, {}, 0, 0);
+        assert(HelperFunctions::computeDOF(repo) == 2);
+        assert(api.getAllPrimitives().find("\"dof\":2") != std::string::npos);
+        api.setAutoSolve(false);
+        api.movePoint(b, 25, 30);
+        assert(api.getAllPrimitives().find("\"dof\":2") != std::string::npos);
+        api.setAutoSolve(true);
+        assert(repo.findPoint(b)->y == 30);
+    }
+
+    // Противоречие должно диагностироваться в координатах сохранённого чертежа.
+    {
+        ApiHandler api;
+        const int a = api.createPoint(0, 0), b = api.createPoint(6, 8);
+        api.applyRestriction(static_cast<int>(RestrictionType::FIX_POINT), {a}, {}, 0, 0);
+        api.applyRestriction(static_cast<int>(RestrictionType::FIX_POINT), {b}, {}, 6, 8);
+        const int link = api.applyRestriction(static_cast<int>(RestrictionType::COINCIDENT), {a, b}, {}, 0);
+        const auto& result = api.getLastSolveResult();
+        assert(!result.converged);
+        assert(result.final_params == std::vector<double>({0, 0, 6, 8}));
+        assert(result.final_residuals == std::vector<double>({0, 0, 0, 0, 6, 8}));
+        assert(result.last_rhs[4] == -6 && result.last_rhs[5] == -8);
+        api.removeRestriction(link);
+        assert(api.getLastSolveResult().converged);
+    }
+
+    // Некорректные данные не изменяют модель, в том числе при редактировании.
+    {
+        ApiHandler api;
+        const auto& repo = api.getRepository();
+        const auto* s = repo.findSegment(api.createSegmentAt(0, 0, 100, 0));
+        const int c = api.createPoint(0, 10), d = api.createPoint(30, 10);
+        const int distance = static_cast<int>(RestrictionType::DISTANCE);
+        const auto before = repo.serializeToJson();
+        const int invalid = api.applyRestriction(distance, {s->p1_id, s->p2_id}, {s->id}, -20);
+        const int unrelated = api.applyRestriction(distance, {c, d}, {s->id}, 30);
+        assert(invalid == -1 && unrelated == -1 && before == repo.serializeToJson());
+        const int rid = api.applyRestriction(distance, {s->p2_id, s->p1_id}, {s->id}, 110);
+        const bool changed = api.updateRestriction(rid, -5, 0);
+        assert(rid > 0 && !changed && repo.restrictions.front().value == 110);
+        const auto& result = api.getLastSolveResult();
+        assert(result.converged && result.last_jacobian[0].at(0) == result.final_gradients[0].at(0));
+        assert(result.last_rhs[0] == -result.final_residuals[0]);
+        for (size_t i = 0; i < result.last_rhs.size(); ++i) {
+            double sum = 0;
+            for (const auto& [j, coefficient] : result.last_jacobian[i])
+                sum += coefficient * result.last_solution.at(j);
+            assert(std::abs(sum - result.last_rhs[i]) < 1e-6);
+        }
     }
 
     std::cout << "=== Все 9 ограничений и СЛАУ успешно прошли проверку! ===" << std::endl;

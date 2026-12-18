@@ -4,6 +4,7 @@
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace cad {
 
@@ -131,8 +132,60 @@ HelperFunctions::groupCoincidentPoints(const GeomRepository& repo,
     return groups;
 }
 
+// Ранг Якоби ограничений до регуляризации СЛАУ. Нормируем каждое уравнение,
+// чтобы выбор порога не зависел от масштаба отрезков и единиц невязки.
+int HelperFunctions::jacobianRank(const SparseMatrix& gradients) {
+    constexpr double tolerance = 1e-8;
+    std::vector<std::pair<int, SparseRow>> basis;
+    for (auto row : gradients) {
+        double norm = 0;
+        for (const auto& entry : row)
+            norm = std::max(norm, std::abs(entry.second));
+        if (norm == 0 || !std::isfinite(norm)) continue;
+        for (auto& entry : row)
+            entry.second /= norm;
+        for (const auto& [pivot, vector] : basis) {
+            const auto it = row.find(pivot);
+            if (it == row.end()) continue;
+            const double factor = it->second;
+            row.erase(it);
+            for (const auto& [column, value] : vector)
+                row[column] -= factor * value;
+        }
+        int pivot = -1;
+        double scale = 0;
+        for (const auto& [column, value] : row) {
+            if (std::abs(value) > std::abs(scale)) {
+                pivot = column;
+                scale = value;
+            }
+        }
+        if (std::abs(scale) <= tolerance) continue;
+        row.erase(pivot);
+        for (auto& entry : row)
+            entry.second /= scale;
+        basis.emplace_back(pivot, std::move(row));
+    }
+    return static_cast<int>(basis.size());
+}
+
 int HelperFunctions::computeDOF(const GeomRepository& repo) {
-    return static_cast<int>(groupCoincidentPoints(repo).size()) * 2 - countEquations(repo);
+    // При выключенном пересчёте берём координаты с холста и явно учитываем
+    // обе строки каждого совпадения, включая циклы и повторные связи.
+    std::vector<double> coords;
+    std::unordered_map<int, int> indices;
+    for (const auto& point : repo.points) {
+        indices.emplace(point->id, static_cast<int>(coords.size()));
+        coords.insert(coords.end(), {point->x, point->y});
+    }
+    SparseMatrix rows, gradients;
+    std::vector<double> values;
+    std::vector<std::map<int, SparseRow>> hessians;
+    for (const auto& r : repo.restrictions) {
+        r.evaluateAnalytical(coords, indices, values, gradients, hessians);
+        rows.insert(rows.end(), gradients.begin(), gradients.end());
+    }
+    return static_cast<int>(coords.size()) - jacobianRank(rows);
 }
 
 } // namespace cad

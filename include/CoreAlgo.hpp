@@ -7,11 +7,14 @@ namespace cad {
 
 struct OptimizeResult {
     bool converged = true;
+    bool expanded_coincidences = false;
+    std::vector<int> invalid_directions;
     int iterations = 0;
     double max_delta = 0.0;
     double max_residual = 0.0;
     std::vector<double> final_params;
     std::vector<double> lagrange_multipliers;
+    // Линеаризация в final_params, включая правую часть и решение этой СЛАУ.
     SparseMatrix last_jacobian;
     std::vector<double> last_rhs;
     std::vector<double> last_solution;
@@ -40,6 +43,7 @@ class CoreAlgo {
      * Опорные координаты reference фиксированы на весь расчёт и по умолчанию равны initial_params.
      * На каждой итерации ограничения линеаризуются в текущих координатах p, а поправка
      * выбирается методом множителей Лагранжа с контролем шага.
+     * При max_iterations == 0 строится только диагностика initial_params.
      */
     using EvalCallback =
         std::function<void(const std::vector<double>& X, std::vector<double>& f_vec, SparseMatrix& J_f)>;

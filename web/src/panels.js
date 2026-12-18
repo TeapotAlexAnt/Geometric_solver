@@ -43,7 +43,7 @@ export function renderAll() {
 
 function updateHeaderStatus() {
   const state = api.getAllPrimitives();
-  const { dof, totalVars, totalEqs } = state.dofInfo;
+  const { dof, totalVars, totalEqs, dependentEqs } = state.dofInfo;
   const res = state.solver;
 
   document.getElementById("autoSolveToggle").checked = res.auto_solve;
@@ -71,12 +71,11 @@ function updateHeaderStatus() {
   const defBadge = document.getElementById("modelDefBadge");
   if (state.points.length === 0) {
     defBadge.textContent = "Пустой эскиз";
-  } else if (dof === 0) {
-    defBadge.textContent = "Число уравнений равно числу переменных";
-  } else if (dof > 0) {
-    defBadge.textContent = "Недоопределён";
+  } else if (res.current && !res.converged) {
+    defBadge.textContent = res.invalid_directions.length ? "Проверьте направления отрезков" : "Связи не выполнены";
   } else {
-    defBadge.textContent = "Избыток уравнений";
+    defBadge.textContent = dof ? "Недоопределён" : "Полностью определён";
+    if (dependentEqs) defBadge.textContent += ` · Зависимых уравнений: ${dependentEqs}`;
   }
 
   document.getElementById("countRestrictions").textContent = state.restrictions.length;
@@ -147,6 +146,7 @@ function renderRestrictionsBrowser() {
   function row(r) {
     const selected = r.id === uiState.selectedRestrictionId;
     const name = RestrictionMeta[r.type].name;
+    const violated = r.invalidDirection || (r.residual !== null && r.residual >= 1e-3);
     const displayName = r.type === "DISTANCE" ? "Длина" : r.type === "ANGLE" ? "Угол" : r.type === "POINT_ON_LINE" ? "Точка на прямой" : name.replace(/ (отрезков|отрезка|точки)$/, "");
     const value = r.type === "DISTANCE" ? `${Number(r.value.toFixed(2))} мм` : r.type === "ANGLE" ? `${Number(r.value.toFixed(2))}°` : "";
     const field = (label, attr, value) =>
@@ -159,17 +159,19 @@ function renderRestrictionsBrowser() {
       } else if (r.type === "FIX_POINT") {
         inputs = field("X, мм", "edit-fix-x", r.value) + field("Y, мм", "edit-fix-y", r.value2);
       }
-      const residual = r.residual === null || r.type === "COINCIDENT"
-        ? "—" : mathMarkup(numberTex(r.residual, 2));
-      detail = `<div class="restriction-detail">${inputs}<footer><span>Невязка ${residual}</span>
+      const residual = Number.isFinite(r.residual) ? mathMarkup(numberTex(r.residual, 2)) : "—";
+      const diagnostic = r.invalidDirection ? "Проверьте направление" :
+        r.type === "COINCIDENT" ? `Расхождение ${residual} мм` : `Невязка ${residual}`;
+      detail = `<div class="restriction-detail">${inputs}<footer><span>${diagnostic}</span>
         <button data-remove-restriction="${r.id}">Снять связь</button></footer></div>`;
     }
-    return `<div class="restriction-row${selected ? " selected" : ""}"><button class="restriction-select" data-select-restriction="${r.id}" aria-expanded="${selected}">
+    return `<div class="restriction-row${selected ? " selected" : ""}${violated ? " violated" : ""}"><button class="restriction-select" data-select-restriction="${r.id}" aria-expanded="${selected}">
       ${icon(r.type)}<span><strong>${displayName}</strong><small>${escapeHtml(describeRestrictionTargets(r))}</small></span><b>${value}</b></button>${detail}</div>`;
   }
   const html = [...groups].filter(([, items]) => items.length).map(([name, items]) => {
     const closed = collapsed.get(name) ?? name === "Совпадения";
-    const open = !closed || items.some(r => r.id === uiState.selectedRestrictionId);
+    const open = !closed || items.some(r => r.id === uiState.selectedRestrictionId ||
+      (r.type === "COINCIDENT" && r.residual > 0));
     return `<details data-group="${name}" ${open ? "open" : ""}><summary>${icon("chevron")}${name}<small>${items.length}</small></summary>${items.map(row).join("")}</details>`;
   }).join("");
   updateList(list, html);
@@ -196,11 +198,14 @@ function matrixNumber(value) {
 
 function renderMatrixInspector() {
   const state = api.getAllPrimitives();
-  const { totalVars, totalEqs } = state.dofInfo;
+  const { totalVars, totalEqs, rank } = state.dofInfo;
   const { current, variableLabels, eq_details: details, last_jacobian: A, last_rhs: b } = state.solver;
+  document.getElementById("linearizationNote").textContent = state.solver.expanded_coincidences
+    ? "Конфликт. Система составлена для сохранённых координат. Совпадения показаны отдельными уравнениями."
+    : "Матрица и правая часть вычислены в тех же координатах, что и производные.";
   const merged = current ? state.points.length * 2 - totalVars : 0;
   document.getElementById("matrixStatsPill").innerHTML =
-    `${mathMarkup(`n=${totalVars},\\; m=${totalEqs}`)}${merged ? ` · Объединено координат: ${merged}` : ""}`;
+    `${mathMarkup(`n=${totalVars},\\; m=${totalEqs}`)} · Ранг якобиана ${rank}${merged ? ` · Объединено координат: ${merged}` : ""}`;
 
   const eqContainer = document.getElementById("analyticalEquationsTable");
   const matContainer = document.getElementById("jacobianMatrixContainer");
@@ -221,7 +226,7 @@ function renderMatrixInspector() {
           <td class="py-2 px-3 text-slate-200 font-medium">${meta.name} (${escapeHtml(describeRestrictionTargets(item.restriction))})</td>
           <td class="py-2 px-3 text-slate-200">${mathMarkup(item.tex)}</td>
           <td class="py-2 px-3 text-teal-200">${renderGradient(item)}</td>
-          <td class="py-2 px-3 text-right ${Number.isFinite(item.f_val) && Math.abs(item.f_val) < 1e-3 ? 'text-emerald-400' : 'text-rose-400'}">${Number.isFinite(item.f_val) ? mathMarkup(numberTex(item.f_val, 2)) : "—"}</td>
+          <td class="py-2 px-3 text-right ${!item.restriction.invalidDirection && Number.isFinite(item.f_val) && Math.abs(item.f_val) < 1e-3 ? 'text-emerald-400' : 'text-rose-400'}">${Number.isFinite(item.f_val) ? mathMarkup(numberTex(item.f_val, 2)) : "—"}</td>
         </tr>`;
     }
     eqContainer.innerHTML = `

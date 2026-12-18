@@ -23,6 +23,8 @@ class HelperFunctions {
     groupCoincidentPoints(const GeomRepository& repo,
                           const std::vector<Restriction>& extra_restrictions = {});
 
+    static int jacobianRank(const SparseMatrix& gradients);
+
     static int computeDOF(const GeomRepository& repo);
 };
 

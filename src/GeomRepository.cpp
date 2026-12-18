@@ -58,6 +58,7 @@ std::shared_ptr<SegmentFigure> GeomRepository::addSegment(double x1, double y1, 
 }
 
 int GeomRepository::addRestriction(const Restriction& r) {
+    if (!isValidRestriction(r)) return -1;
     Restriction copy = r;
     if (copy.id <= 0) {
         if (next_id == std::numeric_limits<int>::max()) return -1;
@@ -118,14 +119,31 @@ SegmentFigure* GeomRepository::findSegment(int id) const {
 }
 
 bool GeomRepository::isValidRestriction(const Restriction& r) const {
-    constexpr int point_counts[] = {2, 2, 4, 4, 2, 2, 4, 3, 1};
+    constexpr size_t point_counts[] = {2, 2, 4, 4, 2, 2, 4, 3, 1};
     int code = static_cast<int>(r.type);
     if (code < 1 || code > 9 || r.p_ids.size() != point_counts[code - 1] || !std::isfinite(r.value) ||
         !std::isfinite(r.value2)) {
         return false;
     }
-    return std::all_of(r.p_ids.begin(), r.p_ids.end(), [&](int id) { return findPoint(id); }) &&
-           std::all_of(r.seg_ids.begin(), r.seg_ids.end(), [&](int id) { return findSegment(id); });
+    if (r.type == RestrictionType::DISTANCE && r.value < 1.0) return false;
+    if (r.type == RestrictionType::ANGLE && (r.value < 0 || r.value > 180)) return false;
+    if (!std::all_of(r.p_ids.begin(), r.p_ids.end(), [&](int id) { return findPoint(id); })) return false;
+
+    // Без seg_ids связь задаётся непосредственно точками.
+    if (r.seg_ids.empty()) return true;
+    if (r.type == RestrictionType::COINCIDENT || r.type == RestrictionType::FIX_POINT ||
+        r.seg_ids.size() != r.p_ids.size() / 2)
+        return false;
+    for (size_t i = 0; i < r.seg_ids.size(); ++i) {
+        const auto* segment = findSegment(r.seg_ids[i]);
+        if (!segment) return false;
+        const size_t offset = r.type == RestrictionType::POINT_ON_LINE ? 1 : 2 * i;
+        const int a = r.p_ids[offset], b = r.p_ids[offset + 1];
+        if (!((segment->p1_id == a && segment->p2_id == b) ||
+              (segment->p1_id == b && segment->p2_id == a)))
+            return false;
+    }
+    return true;
 }
 
 void GeomRepository::writeJsonFields(std::ostream& out) const {

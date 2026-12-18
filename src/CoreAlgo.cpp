@@ -102,7 +102,7 @@ OptimizeResult CoreAlgo::optimize(EvalCallback eval_f_df, const std::vector<doub
     std::vector<double> f;
     SparseMatrix jacobian;
     // Если цель уже допустима, значение штрафа в ней равно нулю.
-    if (reference != initial_params) {
+    if (max_iterations > 0 && reference != initial_params) {
         eval_f_df(reference, f, jacobian);
         if (maxAbs(f) < constraint_tolerance) p = reference;
     }
@@ -111,6 +111,35 @@ OptimizeResult CoreAlgo::optimize(EvalCallback eval_f_df, const std::vector<doub
         jacobian.clear();
         eval_f_df(p, f, jacobian);
     }
+
+    // A, b и решение линейной системы всегда относятся к одной точке.
+    bool snapshot_current = false;
+    const auto linearize = [&](const std::vector<double>& p, const std::vector<double>& f,
+                               const SparseMatrix& jacobian) {
+        // Ищем поправку d к текущим координатам p. Штраф за итоговое смещение
+        // вычисляется в p + d относительно одной и той же опорной геометрии.
+        auto& A = res.last_jacobian;
+        A.assign(total_dim, {});
+        auto& b = res.last_rhs;
+        b.assign(total_dim, 0.0);
+        for (int j = 0; j < m; ++j) {
+            for (const auto& [i, value] : jacobian[j]) {
+                A[j].emplace(i, value);
+                A[m + i].emplace(n + j, value);
+            }
+            // Регуляризация множителей для зависимых уравнений ограничений.
+            A[j][n + j] = -1e-9;
+            b[j] = -f[j];
+        }
+        for (int i = 0; i < n; ++i) {
+            A[m + i][i] = weight(i);
+            b[m + i] = -weight(i) * (p[i] - reference[i]);
+        }
+
+        res.last_solution = solve(A, b);
+        if (!std::isfinite(maxAbs(res.last_solution))) res.last_solution.clear();
+        snapshot_current = true;
+    };
 
     res.final_params = initial_params;
     const double initial_cost =
@@ -127,31 +156,10 @@ OptimizeResult CoreAlgo::optimize(EvalCallback eval_f_df, const std::vector<doub
         if (iter >= max_iterations || !std::isfinite(current_cost) || !std::isfinite(max_residual)) break;
         res.iterations = iter + 1;
 
-        // Ищем поправку d к текущим координатам p. Штраф за итоговое смещение
-        // вычисляется в p + d относительно одной и той же опорной геометрии.
-        SparseMatrix A(total_dim);
-        std::vector<double> b(total_dim, 0.0);
-        for (int j = 0; j < m; ++j) {
-            for (const auto& [i, value] : jacobian[j]) {
-                A[j].emplace(i, value);
-                A[m + i].emplace(n + j, value);
-            }
-            // Регуляризация множителей для зависимых уравнений ограничений.
-            A[j][n + j] = -1e-9;
-            b[j] = -f[j];
-        }
-        for (int i = 0; i < n; ++i) {
-            A[m + i][i] = weight(i);
-            b[m + i] = -weight(i) * (p[i] - reference[i]);
-        }
-
-        if (iter == 0) {
-            res.last_jacobian = A;
-            res.last_rhs = b;
-        }
-        const auto step = solve(std::move(A), b);
-        if (!std::isfinite(maxAbs(step))) break;
-        if (iter == 0) res.last_solution = step;
+        linearize(p, f, jacobian);
+        const auto& b = res.last_rhs;
+        const auto& step = res.last_solution;
+        if (step.empty()) break;
 
         double max_delta = 0.0;
         double cost_slope = 0.0;
@@ -203,12 +211,23 @@ OptimizeResult CoreAlgo::optimize(EvalCallback eval_f_df, const std::vector<doub
         f.swap(trial_f);
         jacobian.swap(trial_jacobian);
         res.max_delta = scale * max_delta;
-        res.lagrange_multipliers.assign(step.begin() + n, step.end());
+        snapshot_current = false;
     }
 
     // При остановке внутри допустимой области используем последний результат уточнения.
-    if (maxAbs(f) < constraint_tolerance && cost(p) <= initial_cost) res.final_params = std::move(p);
-    eval_f_df(res.final_params, res.final_residuals, res.final_gradients);
+    if (maxAbs(f) < constraint_tolerance && cost(p) <= initial_cost) res.final_params = p;
+    if (res.final_params != p) {
+        f.clear();
+        jacobian.clear();
+        eval_f_df(res.final_params, f, jacobian);
+        snapshot_current = false;
+    }
+    if (!snapshot_current && std::isfinite(maxAbs(f))) linearize(res.final_params, f, jacobian);
+    if (!res.last_solution.empty()) {
+        res.lagrange_multipliers.assign(res.last_solution.begin() + n, res.last_solution.end());
+    }
+    res.final_residuals = std::move(f);
+    res.final_gradients = std::move(jacobian);
     res.max_residual = maxAbs(res.final_residuals);
     res.converged = res.max_residual < constraint_tolerance;
     return res;

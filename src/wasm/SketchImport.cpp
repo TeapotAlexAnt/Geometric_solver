@@ -79,6 +79,7 @@ std::string loadSketch(ApiHandler& api, const val& data) {
 
         // The browser previously exported points/segments. The C++ serializer uses primitives.
         if (data["primitives"].isUndefined()) {
+            if (data["points"].isUndefined()) return "В эскизе нужен массив primitives или points";
             for (const auto& point : optionalArray(data["points"]))
                 addImportedPoint(point);
             for (const auto& segment : optionalArray(data["segments"]))
@@ -112,6 +113,9 @@ std::string loadSketch(ApiHandler& api, const val& data) {
             if (r.typeName() != typeName) return "Неизвестный тип ограничения";
             r.p_ids = readIds(item["p_ids"]);
             r.seg_ids = readIds(item["seg_ids"]);
+            if ((r.type == cad::RestrictionType::DISTANCE || r.type == cad::RestrictionType::ANGLE) &&
+                item["value"].isUndefined())
+                return "Не задано значение размера";
             r.value = item["value"].isUndefined() ? 0.0 : readNumber(item["value"]);
             r.value2 = item["value2"].isUndefined() ? 0.0 : readNumber(item["value2"]);
             restrictions.push_back(std::move(r));
@@ -168,14 +172,15 @@ std::string loadSketch(ApiHandler& api, const val& data) {
 
         for (auto& r : restrictions) {
             if (!std::all_of(r.p_ids.begin(), r.p_ids.end(),
-                             [&](int id) { return source_points.count(id); }) ||
-                !repo.isValidRestriction(r)) {
+                             [&](int id) { return source_points.count(id); })) {
                 return "Некорректные объекты ограничения";
             }
             // Ограничение отрезка должно ссылаться на его собственные концы после миграции.
             const auto remapPair = [&](size_t segment_index, size_t offset) {
                 if (segment_index >= r.seg_ids.size()) return;
                 int id = r.seg_ids[segment_index];
+                if (!original_ends.count(id) || offset + 1 >= r.p_ids.size())
+                    throw std::invalid_argument("Некорректные объекты ограничения");
                 const auto& source = original_ends.at(id);
                 const auto* segment = repo.findSegment(id);
                 auto& a = r.p_ids[offset];
@@ -186,6 +191,8 @@ std::string loadSketch(ApiHandler& api, const val& data) {
                 } else if (a == source[1] && b == source[0]) {
                     a = segment->p2_id;
                     b = segment->p1_id;
+                } else {
+                    throw std::invalid_argument("Точки ограничения не совпадают с концами отрезка");
                 }
             };
             switch (r.type) {
@@ -206,7 +213,8 @@ std::string loadSketch(ApiHandler& api, const val& data) {
             default:
                 break;
             }
-            repo.addRestriction(r);
+            if (repo.addRestriction(r) < 0)
+                return "Некорректное ограничение №" + std::to_string(r.id);
         }
         for (const auto& link : links) {
             if (repo.next_id == std::numeric_limits<int>::max()) {

@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <unordered_map>
 #include <utility>
 
 namespace cad {
@@ -67,7 +68,10 @@ std::string ApiHandler::getAllPrimitives() const {
                                : static_cast<int>(HelperFunctions::groupCoincidentPoints(repo).size()) * 2;
     const int total_eqs = solve_result_current ? static_cast<int>(last_solve_result.final_residuals.size())
                                                : HelperFunctions::countEquations(repo);
-    const int dof = total_vars - total_eqs;
+    const int dof = solve_result_current
+                        ? total_vars - HelperFunctions::jacobianRank(last_solve_result.final_gradients)
+                        : HelperFunctions::computeDOF(repo);
+    const int rank = total_vars - dof;
     std::ostringstream ss;
     ss << std::setprecision(std::numeric_limits<double>::max_digits10);
     ss << '{';
@@ -81,6 +85,9 @@ std::string ApiHandler::getAllPrimitives() const {
     writeValue(ss, last_solve_result.max_residual);
     ss << ",\"dof\":" << dof << ",\"point_groups\":";
     writeArray(ss, last_solve_result.point_groups);
+    ss << ",\"expanded_coincidences\":" << (last_solve_result.expanded_coincidences ? "true" : "false")
+       << ",\"invalid_directions\":";
+    writeArray(ss, last_solve_result.invalid_directions);
     ss << ",\"last_jacobian\":";
     writeArray(ss, last_solve_result.last_jacobian);
     ss << ",\"last_rhs\":";
@@ -92,7 +99,7 @@ std::string ApiHandler::getAllPrimitives() const {
     ss << ",\"final_gradients\":";
     writeArray(ss, last_solve_result.final_gradients);
     ss << "},\"dofInfo\":{\"totalVars\":" << total_vars << ",\"totalEqs\":" << total_eqs << ",\"dof\":" << dof
-       << "}}";
+       << ",\"rank\":" << rank << ",\"dependentEqs\":" << total_eqs - rank << "}}";
     return ss.str();
 }
 
@@ -130,14 +137,34 @@ bool ApiHandler::deletePrimitives(const std::vector<int>& ids) {
 
 int ApiHandler::applyRestriction(int type_code, const std::vector<int>& p_ids,
                                  const std::vector<int>& seg_ids, double val1, double val2) {
-    Restriction r;
-    r.id = 0;
-    r.type = static_cast<RestrictionType>(type_code);
-    r.p_ids = p_ids;
-    r.seg_ids = seg_ids;
-    r.value = val1;
-    r.value2 = val2;
-    if (!repo.isValidRestriction(r)) return -1;
+    Restriction r{0, static_cast<RestrictionType>(type_code), p_ids, seg_ids, val1, val2};
+    // createSegment(p1, p2) создаёт собственные концы и связывает их с p1, p2.
+    // Старый API позволяет передать эти исходные точки. Храним реальные концы,
+    // чтобы снятие совпадения не перенесло размер на постороннюю точку.
+    if (!r.seg_ids.empty() && !repo.isValidRestriction(r)) {
+        const auto groups = HelperFunctions::groupCoincidentPoints(repo);
+        std::unordered_map<int, int> group;
+        for (const auto& points : groups)
+            for (const auto* p : points)
+                group.emplace(p->id, points.front()->id);
+        for (size_t i = 0; i < r.seg_ids.size(); ++i) {
+            const auto* s = repo.findSegment(r.seg_ids[i]);
+            const size_t offset = r.type == RestrictionType::POINT_ON_LINE ? 1 : 2 * i;
+            if (!s || offset + 1 >= r.p_ids.size()) return -1;
+            auto& a = r.p_ids[offset];
+            auto& b = r.p_ids[offset + 1];
+            if (!group.count(a) || !group.count(b)) return -1;
+            if (group.at(a) == group.at(s->p1_id) && group.at(b) == group.at(s->p2_id)) {
+                a = s->p1_id;
+                b = s->p2_id;
+            } else if (group.at(a) == group.at(s->p2_id) && group.at(b) == group.at(s->p1_id)) {
+                a = s->p2_id;
+                b = s->p1_id;
+            } else {
+                return -1;
+            }
+        }
+    }
     int rid = repo.addRestriction(r);
     if (rid > 0) refreshSketch();
     return rid;
@@ -154,8 +181,11 @@ bool ApiHandler::updateRestriction(int id, double value, double value2) {
     auto it = std::find_if(repo.restrictions.begin(), repo.restrictions.end(),
                            [id](const Restriction& r) { return r.id == id; });
     if (it == repo.restrictions.end()) return false;
-    it->value = value;
-    it->value2 = value2;
+    Restriction updated = *it;
+    updated.value = value;
+    updated.value2 = value2;
+    if (!repo.isValidRestriction(updated)) return false;
+    *it = std::move(updated);
     refreshSketch();
     return true;
 }

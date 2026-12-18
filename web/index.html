@@ -134,7 +134,7 @@
     </div>
     <div class="command-line"><strong id="modePromptBadge">Выбор</strong><span id="modeHintText">Выберите геометрию или обозначение ограничения.</span></div>
   </section>
-  <footer class="statusbar"><span id="equilibriumBadge"></span><span title="Оценка по числу переменных и уравнений без проверки независимости связей">DOF ≈ <b id="dofValue"></b></span><span id="modelDefBadge"></span><span id="selectionSummaryBadge"></span><div class="coordinates">X <b id="cursorX">0.0</b> Y <b id="cursorY">0.0</b> мм</div></footer>
+  <footer class="statusbar"><span id="equilibriumBadge"></span><span title="Число переменных минус ранг Якоби ограничений">DOF <b id="dofValue"></b></span><span id="modelDefBadge"></span><span id="selectionSummaryBadge"></span><div class="coordinates">X <b id="cursorX">0.0</b> Y <b id="cursorY">0.0</b> мм</div></footer>
 </main>
   <!-- ВКЛАДКА 2: ИНСПЕКТОР МАТРИЦЫ ЯКОБИ, АНАЛИТИЧЕСКИХ ПРОИЗВОДНЫХ И СЛАУ (Слайды 27-32) -->
   <section id="viewMatrix" class="hidden flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-950">
@@ -175,18 +175,18 @@
       <!-- Аналитические выражения производных для активных ограничений эскиза -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
         <h3 class="text-sm font-bold text-white mb-1">Уравнения ограничений и частные производные</h3>
-        <p class="text-xs text-slate-400 mb-3">Производные и невязки приведены для итоговых координат
+        <p class="text-xs text-slate-400 mb-3">Производные и невязки приведены для координат эскиза
           <span data-tex="(X_i,Y_i)=(x_i+\Delta x_i,\,y_i+\Delta y_i)"></span>
         </p>
         <div id="analyticalEquationsTable" class="overflow-x-auto"></div>
       </div>
 
-      <!-- Численная матрица СЛАУ A * z = b на первой итерации -->
+      <!-- Численная матрица СЛАУ A * z = b в координатах эскиза -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h3 class="text-sm font-bold text-white">Матрица Якоби <span data-tex="A\,[\Delta\mathbf{p},\lambda]^T=b"></span></h3>
-            <p class="text-xs text-slate-400">Матрица и правая часть на первой итерации после объединения совпадающих точек</p>
+            <p id="linearizationNote" class="text-xs text-slate-400"></p>
           </div>
         </div>
         <div id="jacobianMatrixContainer" class="overflow-x-auto"></div>
