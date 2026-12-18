@@ -13,9 +13,9 @@ function escapeHtml(text) {
   return text.replace(/[&<>"']/g, char => htmlEntities[char]);
 }
 
-function variableTex(index) {
+function variableTex(index, step = false) {
   const axis = index % 2 === 0 ? "x" : "y";
-  return "\\Delta " + axis + "_{" + (Math.floor(index / 2) + 1) + "}";
+  return (step ? "\\delta " : "\\Delta ") + axis + "_{" + (Math.floor(index / 2) + 1) + "}";
 }
 
 function renderGradient(row) {
@@ -83,7 +83,7 @@ function updateHeaderStatus() {
 }
 
 function describeRestrictionTargets(r) {
-  const pLabels = r.p_ids.map(pid => api.findPoint(pid)?.label || `P${pid}`);
+  const pLabels = r.p_ids.map(pid => api.findPoint(pid)?.displayName || `P${pid}`);
   const sLabels = r.seg_ids.map(sid => api.findSegment(sid)?.label || `L${sid}`);
   if (r.type === "COINCIDENT" || r.type === "DISTANCE") {
     return sLabels.length ? `${sLabels[0]} (${pLabels.join(" – ")})` : pLabels.join(" ↔ ");
@@ -171,7 +171,7 @@ function renderRestrictionsBrowser() {
   const html = [...groups].filter(([, items]) => items.length).map(([name, items]) => {
     const closed = collapsed.get(name) ?? name === "Совпадения";
     const open = !closed || items.some(r => r.id === uiState.selectedRestrictionId ||
-      (r.type === "COINCIDENT" && r.residual > 0));
+      (r.type === "COINCIDENT" && r.residual >= 1e-3));
     return `<details data-group="${name}" ${open ? "open" : ""}><summary>${icon("chevron")}${name}<small>${items.length}</small></summary>${items.map(row).join("")}</details>`;
   }).join("");
   updateList(list, html);
@@ -180,12 +180,12 @@ function renderRestrictionsBrowser() {
 function renderPrimitivesBrowser() {
   const { standalonePoints, segments } = api.getAllPrimitives();
   const row = (p, value) => `<div class="object-row">${icon(p.type === "point" ? "point" : "segment")}
-    <span><strong>${escapeHtml(p.label)}</strong><small>${value}</small></span>
-    <button data-remove-primitive="${p.id}" aria-label="Удалить ${escapeHtml(p.label)}">Удалить</button></div>`;
+    <span><strong>${escapeHtml(p.displayName ?? p.label)}</strong><small>${value}</small></span>
+    <button data-remove-primitive="${p.id}" aria-label="Удалить ${escapeHtml(p.displayName ?? p.label)}">Удалить</button></div>`;
   const rows = standalonePoints.map(p => row(p, `${p.x.toFixed(1)}, ${p.y.toFixed(1)} мм`));
   for (const s of segments) {
     const a = s.p1_ref, b = s.p2_ref;
-    rows.push(row(s, `${escapeHtml(a.label)}–${escapeHtml(b.label)} · ${Math.hypot(a.x - b.x, a.y - b.y).toFixed(1)} мм`));
+    rows.push(row(s, `${escapeHtml(a.displayName)}–${escapeHtml(b.displayName)} · ${Math.hypot(a.x - b.x, a.y - b.y).toFixed(1)} мм`));
   }
   updateList(document.getElementById("primitivesList"), rows.join("") || '<p class="empty">В эскизе пока нет объектов.</p>');
 }
@@ -200,12 +200,11 @@ function renderMatrixInspector() {
   const state = api.getAllPrimitives();
   const { totalVars, totalEqs, rank } = state.dofInfo;
   const { current, variableLabels, eq_details: details, last_jacobian: A, last_rhs: b } = state.solver;
-  document.getElementById("linearizationNote").textContent = state.solver.expanded_coincidences
-    ? "Конфликт. Система составлена для сохранённых координат. Совпадения показаны отдельными уравнениями."
-    : "Матрица и правая часть вычислены в тех же координатах, что и производные.";
-  const merged = current ? state.points.length * 2 - totalVars : 0;
+  document.getElementById("linearizationNote").textContent = current && !state.solver.converged
+    ? "Конфликт. Система составлена для сохранённых координат."
+    : "Сначала идут столбцы X и Y каждой точки, затем множители уравнений. Первые m строк отвечают ограничениям, следующие n строк идут в порядке координат.";
   document.getElementById("matrixStatsPill").innerHTML =
-    `${mathMarkup(`n=${totalVars},\\; m=${totalEqs}`)} · Ранг якобиана ${rank}${merged ? ` · Объединено координат: ${merged}` : ""}`;
+    `Точек: ${state.points.length} · ${mathMarkup(`n=${totalVars},\\; m=${totalEqs}`)} · Ранг якобиана ${rank}`;
 
   const eqContainer = document.getElementById("analyticalEquationsTable");
   const matContainer = document.getElementById("jacobianMatrixContainer");
@@ -215,7 +214,7 @@ function renderMatrixInspector() {
     return;
   }
   if (details.length === 0) {
-    eqContainer.innerHTML = `<div class="text-xs text-slate-400 p-3">Нет активных уравнений системы Лагранжа.</div>`;
+    eqContainer.innerHTML = `<div class="text-xs text-slate-400 p-3">Нет ограничений. Все координаты свободны.</div>`;
   } else {
     let rowsHtml = "";
     for (const item of details) {
@@ -250,31 +249,46 @@ function renderMatrixInspector() {
     return;
   }
 
-  const variableCount = variableLabels.length * 2;
-  const colLabels = Array.from({ length: variableCount }, (_, i) => variableTex(i));
   const multiplier = j => `\\lambda_{${j + 1}}`;
-  for (let j = 0; j < totalEqs; j++) colLabels.push(multiplier(j));
+  const equation = j => `f_{${j + 1}}`;
+  const pointLabel = i => {
+    const name = escapeHtml(variableLabels[Math.floor(i / 2)]);
+    return `<span class="math-point-label" title="${name}">${name}</span>`;
+  };
+  const equationLabel = j => {
+    const { restriction: r, numbers, axis } = details[j];
+    const title = escapeHtml(`${RestrictionMeta[r.type].name} (${describeRestrictionTargets(r)})`);
+    const points = numbers.map(number => `#${number}`).join(", ");
+    const text = axis ? `${axis} ${points}` : points;
+    return `<span class="math-point-label" title="${title}">${escapeHtml(text)}</span>`;
+  };
+  const columnLabels = Array.from({ length: totalVars }, (_, i) => mathMarkup(variableTex(i, true)) + pointLabel(i));
+  for (let j = 0; j < totalEqs; j++) {
+    columnLabels.push(mathMarkup(multiplier(j)) + `<span class="math-point-label">${mathMarkup(equation(j))}</span>`);
+  }
 
-  let thead = `<th class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-slate-400">Строка (Ур.)</th>`;
-  for (const [i, tex] of colLabels.entries()) {
-    const point = i < variableCount ? escapeHtml(variableLabels[Math.floor(i / 2)]) : "";
-    const label = point ? `<span class="math-point-label" title="${point}">${point}</span>` : "";
-    thead += `<th class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-sky-200 text-right">${mathMarkup(tex)}${label}</th>`;
+  let thead = `<th class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-slate-400">Уравнение</th>`;
+  for (const [i, label] of columnLabels.entries()) {
+    const group = i >= totalVars ? "multiplier" : i % 2 ? "axis-y" : "axis-x";
+    thead += `<th scope="col" class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-right ${group}">${label}</th>`;
   }
   thead += `<th class="py-1.5 px-2 bg-slate-950 border border-slate-800 text-amber-200 text-right">Правая часть ${mathMarkup("b")}</th>`;
 
   let tbody = "";
   for (let r = 0; r < A.length; r++) {
     const row = new Map(A[r]);
-    const variable = r < totalEqs ? multiplier(r) : `(${colLabels[r - totalEqs]})`;
-    const rowLabel = mathMarkup(`\\partial F/\\partial ${variable}`);
-    tbody += `<tr><td class="py-1 px-2 border border-slate-800 text-slate-300 bg-slate-950/50">${rowLabel}</td>`;
+    const i = r - totalEqs;
+    const rowLabel = i < 0
+      ? mathMarkup(`${equation(r)}=\\partial F/\\partial ${multiplier(r)}`) + equationLabel(r)
+      : mathMarkup(`\\partial F/\\partial (${variableTex(i)})`) + pointLabel(i);
+    const group = i < 0 ? "multiplier" : i % 2 ? "axis-y" : "axis-x";
+    tbody += `<tr${i === 0 ? ' class="coordinate-start"' : ""}><th scope="row" class="py-1 px-2 border border-slate-800 text-left ${group}">${rowLabel}</th>`;
     for (let c = 0; c < A.length; c++) {
       const val = row.has(c) ? row.get(c) : 0;
       const isNonZero = Number.isFinite(val) && val !== 0;
       const cellClass = isNonZero ? "text-emerald-200 font-medium bg-emerald-950/20" : "text-slate-500";
       const coefficient = matrixNumber(val);
-      tbody += `<td class="py-1 px-2 border border-slate-800 text-right ${cellClass}">${coefficient}</td>`;
+      tbody += `<td class="py-1 px-2 border border-slate-800 text-right ${cellClass}${c === totalVars ? " multiplier-start" : ""}">${coefficient}</td>`;
     }
     const bVal = matrixNumber(b[r]);
     tbody += `<td class="py-1 px-2 border border-slate-800 text-right text-amber-200 font-semibold bg-amber-950/15">${bVal}</td></tr>`;
@@ -289,7 +303,7 @@ function renderMatrixInspector() {
 
 function updateSelectionBadge() {
   const badge = document.getElementById("selectionSummaryBadge");
-  const pLabels = uiState.selectedPointIds.map(id => api.findPoint(id)?.label || `P${id}`);
+  const pLabels = uiState.selectedPointIds.map(id => api.findPoint(id)?.displayName || `P${id}`);
   const sLabels = uiState.selectedSegmentIds.map(id => api.findSegment(id)?.label || `L${id}`);
   const all = [...pLabels, ...sLabels];
   const r = api.getAllPrimitives().restrictions.find(r => r.id === uiState.selectedRestrictionId);

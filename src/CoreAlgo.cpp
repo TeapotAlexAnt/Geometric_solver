@@ -28,7 +28,7 @@ std::vector<double> CoreAlgo::solve(SparseMatrix A, std::vector<double> b) {
             std::swap(b[k], b[max_row]);
         }
 
-        // Регуляризация Тихонова на случай вырожденной / переопределенной системы ограничений
+        // Защита от деления на ноль при зависимых строках только в рабочей копии СЛАУ
         double& pivot = A[k][k];
         if (std::fabs(pivot) < 1e-11) pivot = std::copysign(1e-11, pivot);
 
@@ -75,24 +75,30 @@ double maxAbs(const std::vector<double>& values) {
 
 OptimizeResult CoreAlgo::optimize(EvalCallback eval_f_df, const std::vector<double>& initial_params,
                                   int num_equations, int max_iterations, double eps,
-                                  const std::vector<double>& variable_weights,
                                   const std::vector<double>& reference_params) {
     const auto& reference = reference_params.empty() ? initial_params : reference_params;
     const int n = static_cast<int>(initial_params.size());
     const int m = num_equations;
     const int total_dim = m + n;
     OptimizeResult res;
-    if (n == 0 || m == 0) {
-        res.final_params = reference;
+    if (m == 0) {
+        // Без связей минимум известен. Для инспектора сохраняем систему I*d = reference - p.
+        res.final_params = max_iterations > 0 ? reference : initial_params;
+        res.last_jacobian.resize(n);
+        for (int i = 0; i < n; ++i) {
+            res.last_jacobian[i][i] = 1.0;
+            res.last_rhs.push_back(reference[i] - res.final_params[i]);
+        }
+        res.last_solution = res.last_rhs;
         return res;
     }
 
-    const auto weight = [&](int i) { return variable_weights.empty() ? 1.0 : variable_weights[i]; };
+    // Слайд 27. На всех итерациях измеряем полное смещение от исходного эскиза.
     const auto cost = [&](const std::vector<double>& params) {
         double result = 0.0;
         for (int i = 0; i < n; ++i) {
             const double displacement = params[i] - reference[i];
-            result += 0.5 * weight(i) * displacement * displacement;
+            result += 0.5 * displacement * displacement;
         }
         return result;
     };
@@ -101,7 +107,7 @@ OptimizeResult CoreAlgo::optimize(EvalCallback eval_f_df, const std::vector<doub
     std::vector<double> p = initial_params;
     std::vector<double> f;
     SparseMatrix jacobian;
-    // Если цель уже допустима, значение штрафа в ней равно нулю.
+    // В допустимой опорной точке достигается нулевой минимум.
     if (max_iterations > 0 && reference != initial_params) {
         eval_f_df(reference, f, jacobian);
         if (maxAbs(f) < constraint_tolerance) p = reference;
@@ -116,7 +122,7 @@ OptimizeResult CoreAlgo::optimize(EvalCallback eval_f_df, const std::vector<doub
     bool snapshot_current = false;
     const auto linearize = [&](const std::vector<double>& p, const std::vector<double>& f,
                                const SparseMatrix& jacobian) {
-        // Ищем поправку d к текущим координатам p. Штраф за итоговое смещение
+        // Ищем поправку d к текущим координатам p. Квадрат нормы смещения
         // вычисляется в p + d относительно одной и той же опорной геометрии.
         auto& A = res.last_jacobian;
         A.assign(total_dim, {});
@@ -127,13 +133,11 @@ OptimizeResult CoreAlgo::optimize(EvalCallback eval_f_df, const std::vector<doub
                 A[j].emplace(i, value);
                 A[m + i].emplace(n + j, value);
             }
-            // Регуляризация множителей для зависимых уравнений ограничений.
-            A[j][n + j] = -1e-9;
             b[j] = -f[j];
         }
         for (int i = 0; i < n; ++i) {
-            A[m + i][i] = weight(i);
-            b[m + i] = -weight(i) * (p[i] - reference[i]);
+            A[m + i][i] = 1.0;
+            b[m + i] = reference[i] - p[i];
         }
 
         res.last_solution = solve(A, b);

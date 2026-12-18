@@ -7,7 +7,6 @@ namespace cad {
 
 struct OptimizeResult {
     bool converged = true;
-    bool expanded_coincidences = false;
     std::vector<int> invalid_directions;
     int iterations = 0;
     double max_delta = 0.0;
@@ -20,6 +19,7 @@ struct OptimizeResult {
     std::vector<double> last_solution;
     std::vector<double> final_residuals;
     SparseMatrix final_gradients;
+    // Пара координат 2*i, 2*i+1 принадлежит одной точке, даже при совпадении.
     std::vector<std::vector<int>> point_groups;
 };
 
@@ -28,7 +28,7 @@ struct OptimizeResult {
  * - solve(A, b): собственная реализация решения СЛАУ методом Гаусса с выбором главного элемента
  *   и регуляризацией без использования сторонних библиотек.
  * - optimize(f, df, params): решение задачи условной минимизации методом неопределенных
- *   множителей Лагранжа и методом Ньютона (слайды 27, 30-32 презентации РК6).
+ *   множителей Лагранжа с линеаризацией ограничений (слайды 27, 30-32 презентации РК6).
  */
 class CoreAlgo {
   public:
@@ -39,7 +39,7 @@ class CoreAlgo {
 
     /**
      * Функция optimize(f, df, params) по схеме бригады и слайдам 27, 30-32:
-     * Минимизирует 1/2 * sum(w_i * (p_i - reference_i)^2) при f_j(p) = 0.
+     * Минимизирует 1/2 * sum((p_i - reference_i)^2) при f_j(p) = 0.
      * Опорные координаты reference фиксированы на весь расчёт и по умолчанию равны initial_params.
      * На каждой итерации ограничения линеаризуются в текущих координатах p, а поправка
      * выбирается методом множителей Лагранжа с контролем шага.
@@ -50,7 +50,6 @@ class CoreAlgo {
 
     static OptimizeResult optimize(EvalCallback eval_f_df, const std::vector<double>& initial_params,
                                    int num_equations, int max_iterations = 50, double eps = 1e-6,
-                                   const std::vector<double>& variable_weights = {},
                                    const std::vector<double>& reference_params = {});
 };
 

@@ -152,22 +152,22 @@
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
           <div class="math-card border-amber-500/20">
-            <h3 class="font-semibold text-amber-200">Целевая функция Лагранжа</h3>
+            <h3 class="font-semibold text-amber-200">Консервативная целевая функция и функция Лагранжа</h3>
             <div class="math-display" data-tex="\begin{aligned}
-              F(\mathbf{p},\lambda) &amp;= \frac{1}{2}\sum_{i=1}^{n} w_i(p_i-p_i^\ast)^2 \\
-              &amp;\quad + \sum_{j=1}^{m}\lambda_j f_j(\mathbf{p})
+              \Psi(\Delta p) &amp;= \frac12\sum_{i=1}^n (\Delta p_i)^2 \to \min \\
+              F(\Delta p,\lambda) &amp;= \Psi(\Delta p)+\sum_{j=1}^m\lambda_j f_j(p+\Delta p)
               \end{aligned}"></div>
-            <p class="text-slate-400">Опора <span data-tex="p_i^\ast"></span> фиксирована на весь расчёт. Для перетаскиваемых координат это цель движения, для остальных — исходное положение. Вес <span data-tex="w_i"></span> учитывает совпадения и приоритет перетаскивания.</p>
+            <p class="text-slate-400">Все координаты равноправны. Вектор <span data-tex="p"></span> задаёт исходные положения. При перетаскивании сдвигаются исходные положения всех точек общей вершины.</p>
           </div>
 
           <div class="math-card border-teal-500/20">
-            <h3 class="font-semibold text-teal-200">Уравнения для поправки</h3>
+            <h3 class="font-semibold text-teal-200">Поправка на одной итерации</h3>
             <div class="math-display" data-tex="\begin{aligned}
-              \sum_{i=1}^{n}\frac{\partial f_j}{\partial p_i}\,\Delta p_i &amp;= -f_j(\mathbf{p}) \\[0.35em]
-              w_i\,\Delta p_i + \sum_{j=1}^{m}\lambda_j\frac{\partial f_j}{\partial p_i}
-              &amp;= -w_i(p_i-p_i^\ast)
+              q &amp;= p + \Delta p, \qquad J = \frac{\partial f}{\partial q} \\[0.35em]
+              J\,\delta p &amp;= -f(q) \\
+              \delta p + J^T\lambda &amp;= -\Delta p
               \end{aligned}"></div>
-            <p class="text-slate-400"><span data-tex="i=1,\ldots,n,\quad j=1,\ldots,m"></span>. Производные вычисляются в текущих координатах.</p>
+            <p class="text-slate-400">Вектор <span data-tex="\Delta p"></span> содержит полные смещения от исходных положений. Решение СЛАУ даёт поправку <span data-tex="\delta p"></span> к текущим координатам <span data-tex="q"></span> и множители <span data-tex="\lambda"></span>.</p>
           </div>
         </div>
       </div>
@@ -175,8 +175,8 @@
       <!-- Аналитические выражения производных для активных ограничений эскиза -->
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
         <h3 class="text-sm font-bold text-white mb-1">Уравнения ограничений и частные производные</h3>
-        <p class="text-xs text-slate-400 mb-3">Производные и невязки приведены для координат эскиза
-          <span data-tex="(X_i,Y_i)=(x_i+\Delta x_i,\,y_i+\Delta y_i)"></span>
+        <p class="text-xs text-slate-400 mb-3">Номер после # на эскизе совпадает с индексом точки в формулах и матрице. Координаты точки
+          <span data-tex="(X_i,Y_i)=(x_i+\Delta x_i,\,y_i+\Delta y_i)"></span>. Каждое совпадение даёт два уравнения, по X и Y.
         </p>
         <div id="analyticalEquationsTable" class="overflow-x-auto"></div>
       </div>
@@ -185,7 +185,7 @@
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
-            <h3 class="text-sm font-bold text-white">Матрица Якоби <span data-tex="A\,[\Delta\mathbf{p},\lambda]^T=b"></span></h3>
+            <h3 class="text-sm font-bold text-white">Матрица СЛАУ <span data-tex="A\,[\delta p,\lambda]^T=b"></span></h3>
             <p id="linearizationNote" class="text-xs text-slate-400"></p>
           </div>
         </div>

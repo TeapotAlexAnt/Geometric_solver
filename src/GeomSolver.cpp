@@ -71,50 +71,42 @@ bool validDirection(const Restriction& r, const Indices& indices, const std::vec
 
 OptimizeResult GeomSolver::solve(GeomRepository& repo, const std::vector<Restriction>& extra_restrictions,
                                  const std::vector<PointMoveTarget>& move_targets) {
-    const auto groups = HelperFunctions::groupCoincidentPoints(repo, extra_restrictions);
-    std::unordered_map<int, const PointMoveTarget*> targets_by_id;
-    for (const auto& target : move_targets) {
-        if (std::isfinite(target.x) && std::isfinite(target.y)) {
-            targets_by_id.emplace(target.point_id, &target);
-        }
-    }
-    std::unordered_map<int, int> pointIdToVarIdx;
+    Indices pointIdToVarIdx;
     std::vector<double> initial_params;
-    std::vector<double> reference_params;
-    std::vector<double> variable_weights;
     std::vector<std::vector<int>> point_groups;
+    for (const auto& point : repo.points) {
+        pointIdToVarIdx.emplace(point->id, static_cast<int>(initial_params.size()));
+        initial_params.insert(initial_params.end(), {point->x, point->y});
+        point_groups.push_back({point->id});
+    }
 
-    for (const auto& group : groups) {
-        const int x_index = static_cast<int>(initial_params.size());
-        auto& ids = point_groups.emplace_back();
-        double x = 0.0, y = 0.0;
-        double drag_x = 0.0, drag_y = 0.0;
-        int count = 0, drag_count = 0;
-        for (const auto* point : group) {
-            pointIdToVarIdx.emplace(point->id, x_index);
-            ids.push_back(point->id);
-            ++count;
-            x += point->x / count - x / count;
-            y += point->y / count - y / count;
-            const auto target = targets_by_id.find(point->id);
-            if (target != targets_by_id.end()) {
-                ++drag_count;
-                drag_x += target->second->x / drag_count - drag_x / drag_count;
-                drag_y += target->second->y / drag_count - drag_y / drag_count;
+    // Курсор сдвигает опорную геометрию всей вершины. Группы не меняют индексы
+    // неизвестных и не заменяют уравнения совпадения.
+    auto reference_params = initial_params;
+    if (!move_targets.empty()) {
+        std::unordered_map<int, const PointMoveTarget*> targets;
+        for (const auto& target : move_targets) {
+            if (std::isfinite(target.x) && std::isfinite(target.y)) targets.emplace(target.point_id, &target);
+        }
+        for (const auto& group : HelperFunctions::groupCoincidentPoints(repo, extra_restrictions)) {
+            for (const auto* source : group) {
+                const auto it = targets.find(source->id);
+                if (it == targets.end()) continue;
+                const auto& target = *it->second;
+                for (const auto* point : group) {
+                    const int i = pointIdToVarIdx.at(point->id);
+                    reference_params[i] = target.x + (point->x - source->x);
+                    reference_params[i + 1] = target.y + (point->y - source->y);
+                }
+                break;
             }
         }
-        // При перетаскивании всей группы следует за курсором её перемещаемая точка.
-        initial_params.insert(initial_params.end(), {x, y});
-        reference_params.insert(reference_params.end(), {drag_count ? drag_x : x, drag_count ? drag_y : y});
-        const double weight = count + 24.0 * drag_count;
-        variable_weights.insert(variable_weights.end(), {weight, weight});
     }
 
     std::vector<const Restriction*> equations;
     int total_eqs = 0;
-    const auto collect = [&](const std::vector<Restriction>& restrictions, bool expand = false) {
+    const auto collect = [&](const std::vector<Restriction>& restrictions) {
         for (const auto& restriction : restrictions) {
-            if (!expand && restriction.type == RestrictionType::COINCIDENT) continue;
             equations.push_back(&restriction);
             total_eqs += restriction.equationCount();
         }
@@ -139,8 +131,7 @@ OptimizeResult GeomSolver::solve(GeomRepository& repo, const std::vector<Restric
     };
 
     const auto optimize = [&](const std::vector<double>& start, int iterations) {
-        auto result = CoreAlgo::optimize(evaluate, start, total_eqs, iterations, 1e-6, variable_weights,
-                                         reference_params);
+        auto result = CoreAlgo::optimize(evaluate, start, total_eqs, iterations, 1e-6, reference_params);
         for (const auto* r : equations) {
             if (!validDirection(*r, pointIdToVarIdx, result.final_params, initial_params)) {
                 result.invalid_directions.push_back(r->id);
@@ -153,7 +144,7 @@ OptimizeResult GeomSolver::solve(GeomRepository& repo, const std::vector<Restric
     auto result = optimize(initial_params, 60);
     if (!result.invalid_directions.empty()) {
         // При параллельных векторах градиент скалярного произведения направлен вдоль
-        // отрезков. Меняем только старт Ньютона, сохраняя исходную цель и веса.
+        // отрезков. Меняем только старт Ньютона, сохраняя исходную цель.
         auto seed = initial_params;
         for (const auto* r : equations) {
             if (!angular(r->type)) continue;
@@ -168,7 +159,7 @@ OptimizeResult GeomSolver::solve(GeomRepository& repo, const std::vector<Restric
             auto retry = optimize(seed, 60);
             // У минимума с нулевой длиной может не быть допустимого направления.
             // Сохраняем повёрнутую конфигурацию только если она сама удовлетворяет
-            // всем уравнениям. Нулевой бюджет строит снимок без шага Ньютона.
+            // всем уравнениям. При нуле итераций строится только снимок.
             if (!retry.converged) {
                 auto projected = optimize(seed, 0);
                 if (projected.converged) {
@@ -182,37 +173,19 @@ OptimizeResult GeomSolver::solve(GeomRepository& repo, const std::vector<Restric
     }
 
     if (!result.converged) {
-        // Геометрия не была изменена. В общем случае точки не совпали, поэтому
-        // показываем исходные координаты и обе строки каждого совпадения явно.
-        point_groups.clear();
-        initial_params.clear();
-        for (const auto& point : repo.points) {
-            pointIdToVarIdx.at(point->id) = static_cast<int>(initial_params.size());
-            initial_params.insert(initial_params.end(), {point->x, point->y});
-            point_groups.push_back({point->id});
-        }
-        equations.clear();
-        total_eqs = 0;
-        collect(repo.restrictions, true);
-        collect(extra_restrictions, true);
-        auto diagnostics = CoreAlgo::optimize(evaluate, initial_params, total_eqs, 0);
+        // При конфликте матрица и невязки должны соответствовать сохранённому эскизу.
+        auto diagnostics = optimize(initial_params, 0);
         diagnostics.converged = false;
-        diagnostics.expanded_coincidences = true;
         diagnostics.iterations = result.iterations;
-        for (const auto* r : equations) {
-            if (!validDirection(*r, pointIdToVarIdx, initial_params, initial_params))
-                diagnostics.invalid_directions.push_back(r->id);
+        result = std::move(diagnostics);
+    } else {
+        for (auto& point : repo.points) {
+            const int i = pointIdToVarIdx.at(point->id);
+            point->x = result.final_params[i];
+            point->y = result.final_params[i + 1];
         }
-        diagnostics.point_groups = std::move(point_groups);
-        return diagnostics;
     }
-
     result.point_groups = std::move(point_groups);
-    for (auto& point : repo.points) {
-        const int i = pointIdToVarIdx.at(point->id);
-        point->x = result.final_params[i];
-        point->y = result.final_params[i + 1];
-    }
     return result;
 }
 

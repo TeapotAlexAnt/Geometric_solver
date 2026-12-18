@@ -73,3 +73,70 @@ test("incompatible directions leave all pinned points unchanged", () => {
   assert.deepEqual(solver.invalid_directions, [11]);
   assert.deepEqual(primitives.filter(p => p.type === "endpoint").map(({ id, x, y }) => ({ id, x, y })), points);
 });
+
+test("восемь точек сохраняют 16 координат при совпадении, паузе и снятии связи", () => {
+  // given
+  const ids = [45, 18, 2, 74, 9, 61, 56, 33];
+  const sketch = ids.map((id, i) => ({ id, x: 2 * i, y: 4 * i }));
+  const link = { id: 90, type: "COINCIDENT", p_ids: [ids[6], ids[1]] };
+  assert.equal(api.loadSketch({ points: sketch, restrictions: [link] }), "");
+
+  // when
+  const { solver, dofInfo, primitives } = JSON.parse(api.getAllPrimitives());
+
+  // then
+  assert.deepEqual(dofInfo, { totalVars: 16, totalEqs: 2, rank: 2, dof: 14, dependentEqs: 0 });
+  assert.equal(solver.converged, true);
+  assert.deepEqual(solver.point_groups, ids.map(id => [id]));
+  assert.deepEqual(solver.coincident_groups, [[ids[1], ids[6]]]);
+  assert.equal(solver.last_jacobian.length, 18);
+  assert.deepEqual(solver.final_gradients, [[[2, 1], [12, -1]], [[3, 1], [13, -1]]]);
+  assert.deepEqual(solver.last_jacobian.slice(0, 2), solver.final_gradients);
+  for (let i = 0; i < 16; i++) {
+    const row = new Map(solver.last_jacobian[2 + i]);
+    assert.equal(row.get(i), 1);
+    for (let j = 0; j < 2; j++) {
+      assert.equal(row.get(16 + j), new Map(solver.final_gradients[j]).get(i));
+    }
+  }
+  for (const i of [1, 6]) {
+    assert.equal(primitives[i].x, 7);
+    assert.equal(primitives[i].y, 14);
+  }
+
+  api.setAutoSolve(false);
+  try {
+    api.movePoint(ids[1], 21, 16);
+    const paused = JSON.parse(api.getAllPrimitives());
+    assert.equal(paused.solver.current, false);
+    assert.deepEqual(paused.dofInfo, dofInfo);
+    assert.equal(paused.primitives[6].x, 7);
+  } finally {
+    api.setAutoSolve(true);
+  }
+  api.removeRestriction(link.id);
+  const free = JSON.parse(api.getAllPrimitives());
+  assert.equal(free.dofInfo.dof, 16);
+  assert.equal(free.dofInfo.totalEqs, 0);
+  assert.deepEqual(free.solver.last_jacobian, Array.from({ length: 16 }, (_, i) => [[i, 1]]));
+});
+
+test("перетаскивание общей вершины сдвигает обе опоры с единичными весами", () => {
+  // given
+  const points = [{ id: 7, x: 0, y: 0 }, { id: 3, x: 0, y: 0 }, { id: 5, x: 10, y: 0 }];
+  const restrictions = [
+    { id: 8, type: "COINCIDENT", p_ids: [7, 3] },
+    { id: 9, type: "HORIZONTAL", p_ids: [3, 5] }
+  ];
+  assert.equal(api.loadSketch({ points, restrictions }), "");
+
+  // when
+  api.movePoint(3, 4, 12);
+
+  // then
+  // По X курсору следуют обе точки. По Y минимум достигается в (12 + 12 + 0) / 3.
+  const { solver, primitives } = JSON.parse(api.getAllPrimitives());
+  assert.equal(solver.converged, true);
+  assert.deepEqual(primitives.map(p => [p.x, p.y]), [[4, 8], [4, 8], [10, 8]]);
+  assert.deepEqual(solver.last_rhs.slice(3), [0, 4, 0, 4, 0, -8]);
+});

@@ -8,7 +8,7 @@ namespace cad {
 
 /**
  * 9 типов геометрических ограничений (слайды 28–29 презентации РК6):
- * 1. COINCIDENT      - Совпадение двух точек (общие координаты в СЛАУ)
+ * 1. COINCIDENT      - Совпадение двух точек (2 уравнения, по X и Y)
  * 2. DISTANCE        - Расстояние между двумя точками / длина отрезка (1 уравнение)
  * 3. PARALLEL        - Параллельность двух отрезков (1 уравнение)
  * 4. PERPENDICULAR   - Перпендикулярность двух отрезков (1 уравнение)
@@ -33,7 +33,7 @@ enum class RestrictionType {
 struct Restriction {
     int id;
     RestrictionType type;
-    // Индексы точек в глобальном списке (для точек и концов отрезков):
+    // Идентификаторы точек (для точек и концов отрезков):
     // Для COINCIDENT, DISTANCE: p_ids = {p1_id, p2_id}
     // Для PARALLEL, PERPENDICULAR, ANGLE: p_ids = {p1_id, p2_id, p3_id, p4_id}, seg_ids = {seg1_id, seg2_id}
     // Для VERTICAL, HORIZONTAL: p_ids = {p1_id, p2_id}, seg_ids = {seg_id}

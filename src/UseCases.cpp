@@ -63,11 +63,18 @@ void writeArray(std::ostream& out, const SparseMatrix& rows) {
 GeomRepository& ApiHandler::getRepository() { return repo; }
 
 std::string ApiHandler::getAllPrimitives() const {
-    const int total_vars = solve_result_current
-                               ? static_cast<int>(last_solve_result.final_params.size())
-                               : static_cast<int>(HelperFunctions::groupCoincidentPoints(repo).size()) * 2;
-    const int total_eqs = solve_result_current ? static_cast<int>(last_solve_result.final_residuals.size())
-                                               : HelperFunctions::countEquations(repo);
+    const int total_vars = static_cast<int>(repo.points.size()) * 2;
+    const int total_eqs = HelperFunctions::countEquations(repo);
+    // Связность нужна для заливки и подписей, отдельно от порядка координат СЛАУ.
+    std::vector<std::vector<int>> coincident_groups;
+    if (solve_result_current && last_solve_result.converged) {
+        for (const auto& group : HelperFunctions::groupCoincidentPoints(repo)) {
+            if (group.size() < 2) continue;
+            auto& ids = coincident_groups.emplace_back();
+            for (const auto* point : group)
+                ids.push_back(point->id);
+        }
+    }
     const int dof = solve_result_current
                         ? total_vars - HelperFunctions::jacobianRank(last_solve_result.final_gradients)
                         : HelperFunctions::computeDOF(repo);
@@ -85,8 +92,9 @@ std::string ApiHandler::getAllPrimitives() const {
     writeValue(ss, last_solve_result.max_residual);
     ss << ",\"dof\":" << dof << ",\"point_groups\":";
     writeArray(ss, last_solve_result.point_groups);
-    ss << ",\"expanded_coincidences\":" << (last_solve_result.expanded_coincidences ? "true" : "false")
-       << ",\"invalid_directions\":";
+    ss << ",\"coincident_groups\":";
+    writeArray(ss, coincident_groups);
+    ss << ",\"expanded_coincidences\":true,\"invalid_directions\":";
     writeArray(ss, last_solve_result.invalid_directions);
     ss << ",\"last_jacobian\":";
     writeArray(ss, last_solve_result.last_jacobian);

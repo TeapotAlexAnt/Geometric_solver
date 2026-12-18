@@ -34,8 +34,8 @@ export function loadPresetSlide30() {
       {id: 3, p1_id: 1, p2_id: 2, label: "L1"}
     ],
     restrictions: [
-      {id: 4, type: "FIX_POINT", p_ids: [1], seg_ids: [], value: -60, value2: -20},
-      {id: 5, type: "DISTANCE", p_ids: [1, 2], seg_ids: [3], value: 120}
+      {id: 5, type: "DISTANCE", p_ids: [1, 2], seg_ids: [3], value: 120},
+      {id: 4, type: "FIX_POINT", p_ids: [1], seg_ids: [], value: -60, value2: -20}
     ]
   }, "presetSlide30");
 }

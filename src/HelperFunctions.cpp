@@ -82,7 +82,7 @@ std::vector<int> HelperFunctions::queryBox(const GeomRepository& repo, double x1
 int HelperFunctions::countEquations(const GeomRepository& repo) {
     int total_eqs = 0;
     for (const auto& r : repo.restrictions) {
-        if (r.type != RestrictionType::COINCIDENT) total_eqs += r.equationCount();
+        total_eqs += r.equationCount();
     }
     return total_eqs;
 }

@@ -44,6 +44,15 @@ body {
   .math-card { padding: .75rem; }
 }
 #viewMatrix th { font-weight: 600; vertical-align: middle; }
+#jacobianMatrixContainer { max-height: 70vh; }
+#jacobianMatrixContainer thead th { position: sticky; top: 0; z-index: 2; }
+#jacobianMatrixContainer thead th:first-child { z-index: 3; }
+#jacobianMatrixContainer .axis-x { color: #93c5fd; }
+#jacobianMatrixContainer .axis-y { color: #5eead4; }
+#jacobianMatrixContainer .multiplier { color: #fcd58b; }
+#jacobianMatrixContainer .coordinate-start > * { border-top: 2px solid #526580; }
+#jacobianMatrixContainer .multiplier-start,
+#jacobianMatrixContainer .axis-y + .multiplier { border-left: 2px solid #526580; }
 #jacobianMatrixContainer :is(th, td) { white-space: nowrap; }
 #jacobianMatrixContainer tr > :first-child {
   position: sticky;

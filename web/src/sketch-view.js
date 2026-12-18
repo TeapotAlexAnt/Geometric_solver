@@ -167,13 +167,24 @@ function drawPrimitiveName(frame, occupied, strokes, { point, text, fill, vertic
   const offsets = endpoint ? [[dx, -18], [-dx, -18], [dx, 18], [-dx, 18], [dx + 10, 0], [-dx - 10, 0]]
     : vertical ? [[dx, 0], [-dx, 0], [dx, 24], [-dx, 24]]
     : [[0, -15], [0, 15], [-width - 10, -15], [width + 10, -15]];
+  const draw = (x, y) => frame.append(label(x, y, text, {
+    class: "primitive-label", fill, "text-anchor": "middle", "dominant-baseline": "central"
+  }));
   for (const [ox, oy] of offsets) {
     const x = point.x + ox, y = point.y + oy;
     if (x - width / 2 < 20 || x + width / 2 > viewport.width || y < 28 || y > viewport.height - 9) continue;
     if (!placeLabel({ x, y }, width, occupied, 0, strokes)) continue;
-    frame.append(label(x, y, text, { class: "primitive-label", fill, "text-anchor": "middle", "dominant-baseline": "central" }));
+    draw(x, y);
     return;
   }
+  // Если рядом с вершиной уже стоят размеры, вынесем номер в ближайшее свободное место.
+  if (!endpoint || point.x < 0 || point.x > viewport.width || point.y < 0 || point.y > viewport.height) return;
+  const at = placeLabel(point, width, occupied, 4, strokes);
+  if (!at) return;
+  const t = Math.min(1, (width / 2 + 2) / Math.abs(at.x - point.x), 10 / Math.abs(at.y - point.y));
+  frame.append(line(point, { x: at.x + t * (point.x - at.x), y: at.y + t * (point.y - at.y) },
+    fill, 0.8, { opacity: 0.65 }));
+  draw(at.x, at.y);
 }
 
 // Project the two direction vectors onto their intersection so the arc measures
@@ -357,7 +368,7 @@ export function renderSketch() {
   const positions = new Map(points.map(point => [point.id, worldToScreen(point)]));
   let profiles = profilesBySnapshot.get(snapshot);
   if (!profiles) {
-    profiles = closedProfiles(segments, snapshot.solver.point_groups);
+    profiles = closedProfiles(segments, snapshot.solver.coincident_groups);
     profilesBySnapshot.set(snapshot, profiles);
   }
   const outline = profiles.map(ids => "M" + ids.map(id => {
@@ -394,6 +405,12 @@ export function renderSketch() {
       "stroke-dasharray": "6 4", "data-segment-preview": ""
     }));
   }
+  // У общей вершины одна подпись со всеми номерами, в том числе у концов разных отрезков.
+  const vertex = new Map();
+  for (const ids of snapshot.solver.coincident_groups) {
+    for (const id of ids) vertex.set(id, ids[0]);
+  }
+  const pointNames = new Map();
   for (const p of points) {
     const { x, y } = positions.get(p.id);
     const inBox = hits?.has(p.id);
@@ -401,7 +418,7 @@ export function renderSketch() {
     const picked = inBox || selectedPoints.has(p.id);
     const active = picked || selected?.p_ids.includes(p.id);
     const hover = !hits && (uiState.hoveredPointId === p.id || hovered?.p_ids.includes(p.id));
-    const g = svg("g", { "data-primitive-id": p.id, "data-primitive-type": p.type, "data-selected": !!active });
+    const g = svg("g", { "data-point-number": p.number, "data-primitive-id": p.id, "data-primitive-type": p.type, "data-selected": !!active });
     if (active || hover) g.append(svg("circle", {
       cx: x, cy: y, r: 7, fill: "none", stroke: active ? highlight : relationInk, "stroke-width": 1
     }));
@@ -409,9 +426,12 @@ export function renderSketch() {
     const markerSize = uiState.camera.scale < 1.3 && !active && !hover ? 1.5 : 2.7;
     g.append(p.type === "endpoint" ? svg("rect", { x: x - markerSize, y: y - markerSize, width: markerSize * 2, height: markerSize * 2, ...style }) :
       svg("circle", { cx: x, cy: y, r: 3.5, ...style }));
-    if ((!hits && uiState.hoveredPointId === p.id) || picked || (p.type === "point" && uiState.camera.scale >= 1.3)) {
-      names.push({ point: { x, y }, text: p.label, fill: active ? highlight : hover ? relationInk : ink, endpoint: true });
-    }
+    const key = vertex.get(p.id) ?? p.id;
+    const name = pointNames.get(key) ?? { point: { x, y }, text: "", fill: ink, endpoint: true };
+    if (name.text) name.text += ", ";
+    name.text += picked || hover ? p.displayName : `#${p.number}`;
+    if (active || hover) name.fill = active ? highlight : relationInk;
+    pointNames.set(key, name);
     frame.append(g);
     occupied.push({ x, y, width: 10, height: 10 });
   }
@@ -433,6 +453,7 @@ export function renderSketch() {
     drawAnnotation(frame, labels, r, positions, occupied, center, edges, dimensions, r === selected, r === hovered);
   }
   const strokes = [...edges, ...dimensions];
+  for (const name of pointNames.values()) drawPrimitiveName(frame, occupied, strokes, name);
   for (const name of names) drawPrimitiveName(frame, occupied, strokes, name);
   frame.append(labels);
   if (hits) {

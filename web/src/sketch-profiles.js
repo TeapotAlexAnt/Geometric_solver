@@ -1,5 +1,4 @@
-// Closed, unbranched profiles share endpoints through the solver's coincidence groups.
-// Coordinates alone cannot distinguish a connection from two overlapping loose ends.
+// Связность контура определяют явные совпадения. Два свободных конца могут лежать друг на друге.
 export function closedProfiles(segments, groups) {
   const vertex = new Map();
   for (const ids of groups) for (const id of ids) vertex.set(id, ids[0]);
@@ -9,7 +8,8 @@ export function closedProfiles(segments, groups) {
     neighbors.get(a).push(b);
   };
   for (const segment of segments) {
-    const a = vertex.get(segment.p1_id), b = vertex.get(segment.p2_id);
+    const a = vertex.get(segment.p1_id) ?? segment.p1_id;
+    const b = vertex.get(segment.p2_id) ?? segment.p2_id;
     if (a === b) continue;
     connect(a, b);
     connect(b, a);

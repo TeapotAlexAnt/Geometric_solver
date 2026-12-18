@@ -101,7 +101,7 @@ int main() {
         assert(std::fabs(cross_line) < 1e-4);
     }
 
-    // Совпадение объединяет координаты транзитивно, сохраняя собственные идентификаторы концов.
+    // Цикл совпадений даёт зависимые строки, каждая точка сохраняет пару координат.
     {
         ApiHandler api;
         auto& repo = api.getRepository();
@@ -129,11 +129,13 @@ int main() {
         const int ab = coincidence(a->id, b->id);
         const int bc = coincidence(b->id, c->id);
         const int ca = coincidence(c->id, a->id);
-        const auto& reduced = api.getLastSolveResult();
-        assert(reduced.final_params.size() == 6);
-        assert(reduced.last_jacobian.size() == 7);
-        assert(reduced.final_residuals.size() == 1 && reduced.final_gradients[0].empty());
-        assert(!reduced.last_jacobian[0].empty()); // диагональный элемент регуляризации
+        const auto& full = api.getLastSolveResult();
+        assert(full.converged && full.final_params.size() == 10);
+        assert(full.last_jacobian.size() == 17);
+        assert(full.final_residuals.size() == 7 && HelperFunctions::jacobianRank(full.final_gradients) == 4);
+        assert(full.final_gradients[0] == SparseRow({{3, -1}, {5, 1}}));
+        assert(full.final_gradients[1] == SparseRow({{2, -1}, {4, 1}}));
+        assert(full.final_gradients[2] == SparseRow({{3, -1}, {5, 1}}));
 
         const bool removed_horizontal = api.removeRestriction(horizontal);
         assert(removed_horizontal);
@@ -143,10 +145,10 @@ int main() {
 
         const bool removed_ca = api.removeRestriction(ca);
         assert(removed_ca);
-        assert(api.getLastSolveResult().final_params.size() == 6);
+        assert(api.getLastSolveResult().final_params.size() == 10);
         const bool removed_bc = api.removeRestriction(bc);
         assert(removed_bc);
-        assert(api.getLastSolveResult().final_params.size() == 8);
+        assert(api.getLastSolveResult().final_params.size() == 10);
         api.moveSegment(second_id, 2, 1);
         assert(a->x == 32 && b->x == 32 && a->y == 7 && b->y == 7);
         assert(c->x == 30 && c->y == 6);
@@ -243,14 +245,14 @@ int main() {
 
         api.solveSketch();
         assert(api.getLastSolveResult().converged);
-        assert(pin->x == start->x && pin->y == start->y && std::hypot(pin->x, pin->y) < 1e-6);
+        assert(std::hypot(pin->x - start->x, pin->y - start->y) < 1e-6 && std::hypot(pin->x, pin->y) < 1e-6);
         assert(std::fabs(std::hypot(end->x - start->x, end->y - start->y) - 12) < 1e-6);
 
         api.movePoint(start->id, 3, 4);
         assert(start->x == 3 && start->y == 4 && std::hypot(pin->x, pin->y) < 1e-6);
         api.setAutoSolve(true);
         assert(api.getLastSolveResult().converged);
-        assert(pin->x == start->x && pin->y == start->y && std::hypot(pin->x, pin->y) < 1e-6);
+        assert(std::hypot(pin->x - start->x, pin->y - start->y) < 1e-6 && std::hypot(pin->x, pin->y) < 1e-6);
     }
 
     // Параллельные исходные отрезки не должны превращаться в точки при задании угла.

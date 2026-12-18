@@ -21,6 +21,14 @@ function getAllPrimitives() {
   const points = state.primitives.filter(item => item.type === "point" || item.type === "endpoint");
   const standalonePoints = points.filter(point => point.type === "point");
   const pointById = new Map(points.map(point => [point.id, point]));
+  // Номера с единицы задаёт порядок пар X,Y в СЛАУ. При паузе он совпадает с порядком репозитория.
+  const orderedPoints = state.solver.current
+    ? state.solver.point_groups.map(([id]) => pointById.get(id))
+    : points;
+  orderedPoints.forEach((point, i) => {
+    point.number = i + 1;
+    point.displayName = `#${point.number} ${point.label}`;
+  });
   const segments = state.primitives.filter(item => item.type === "line").map(segment => ({
     ...segment,
     p1_ref: pointById.get(segment.p1_id),
@@ -32,11 +40,10 @@ function getAllPrimitives() {
   const invalidDirections = new Set(state.solver.invalid_directions);
   const restrictions = state.restrictions.map(item => {
     const coincidence = item.type === "COINCIDENT";
-    let { equations } = RestrictionMeta[item.type];
-    if (coincidence && state.solver.expanded_coincidences) equations = ["X_2-X_1=0", "Y_2-Y_1=0"];
-    if (item.type === "ANGLE" && (item.value === 0 || item.value === 180)) {
-      equations = RestrictionMeta.PARALLEL.equations;
-    }
+    const collinear = item.type === "ANGLE" && (item.value === 0 || item.value === 180);
+    const meta = RestrictionMeta[collinear ? "PARALLEL" : item.type];
+    const numbers = item.p_ids.map(id => pointById.get(id).number);
+    const equations = meta.equations(numbers);
     const row = details.length;
     const values = residuals.slice(row, row + equations.length);
     let residual = null;
@@ -47,10 +54,12 @@ function getAllPrimitives() {
       residual = Math.max(...values.map(Math.abs));
     }
     const restriction = { ...item, residual, invalidDirection: invalidDirections.has(item.id) };
-    for (const tex of equations) {
+    for (const [offset, tex] of equations.entries()) {
       const index = details.length;
       details.push({
         tex,
+        axis: meta.axes?.[offset],
+        numbers,
         restriction,
         eqIndex: index + 1,
         f_val: residuals[index],
@@ -69,7 +78,7 @@ function getAllPrimitives() {
     solver: {
       ...state.solver,
       eq_details: details,
-      variableLabels: state.solver.point_groups.map(ids => ids.map(id => pointById.get(id).label).join(" = "))
+      variableLabels: orderedPoints.map(point => point.displayName)
     }
   };
   return snapshot;
